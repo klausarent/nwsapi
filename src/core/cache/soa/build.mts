@@ -4,6 +4,7 @@ import {
   internName,
   lastInternClassHi,
   MAX_CLASS_BITS_TOTAL,
+  OVERFLOW_CLASS_FLAG,
   readClassString,
 } from './buckets.mts'
 import type { ClassInternState } from './buckets.mts'
@@ -137,12 +138,11 @@ function internCachedClass(
       rawClassHiRef.map !== null ? (rawClassHiRef.map.get(rawClass) ?? 0) : 0
     return
   }
-  const hadOverflow = classState.hasOverflow
   const lo = internClassTokens(classState, rawClass, d)
   const hi = lastInternClassHi
   cols.classBits[d] = lo
   cols.classBitsHi[d] = hi
-  if (classState.hasOverflow === hadOverflow) {
+  if ((hi & OVERFLOW_CLASS_FLAG) === 0) {
     rawClassLo.set(rawClass, lo)
     if (hi !== 0) {
       let hiMap = rawClassHiRef.map
@@ -181,6 +181,25 @@ function canUseNodeSlot(allowNodeSlot?: boolean): boolean {
   return Boolean(allowNodeSlot) && NODE_SLOT_SYM !== null
 }
 
+function linkBuildSiblings(
+  cols: BuildCols,
+  d: number,
+  p: number,
+  depth: number,
+): void {
+  const prev = buildPrevSibStack[depth]!
+  cols.prevSib[d] = prev
+  if (prev >= 0) {
+    cols.nextSib[prev] = d
+  } else if (p >= 0) {
+    cols.firstChild[p] = d
+  }
+  buildPrevSibStack[depth] = d
+  const sibNum = buildChildCntStack[depth]! + 1
+  buildChildCntStack[depth] = sibNum
+  cols.childIndex[d] = sibNum
+}
+
 export function buildSoaSnapshot(
   root: SoaRoot,
   MapCtor: MapConstructor,
@@ -195,7 +214,9 @@ export function buildSoaSnapshot(
   const snapIdShift = allocSnapIdShift()
   let useNodeSlot = canUseNodeSlot(allowNodeSlot)
   const nodes: Element[] = []
-  let cols = allocBuildCols(INITIAL_BUILD_CAP)
+  let cols = allocBuildCols(isShadow ? 32 : INITIAL_BUILD_CAP)
+  const rootNs = firstRoot.namespaceURI
+  let hasForeignNs = false
   const tagIds = new MapCtor<string, number>()
   const idIds = new MapCtor<string, number>()
   const classState: ClassInternState = {
@@ -230,6 +251,7 @@ export function buildSoaSnapshot(
       cols.childCount[p] = cols.childCount[p]! + 1
     }
     cols.tagId[d] = internTagMissOnly(tagIds, cur.localName)
+    hasForeignNs = hasForeignNs || cur.namespaceURI !== rootNs
     cols.idId[d] = internId(idIds, cur)
     internCachedClass(
       classState,
@@ -239,17 +261,7 @@ export function buildSoaSnapshot(
       d,
       readClassString(cur),
     )
-    const prev = buildPrevSibStack[depth]!
-    cols.prevSib[d] = prev
-    if (prev >= 0) {
-      cols.nextSib[prev] = d
-    } else if (p >= 0) {
-      cols.firstChild[p] = d
-    }
-    buildPrevSibStack[depth] = d
-    const sibNum = buildChildCntStack[depth]! + 1
-    buildChildCntStack[depth] = sibNum
-    cols.childIndex[d] = sibNum
+    linkBuildSiblings(cols, d, p, depth)
 
     const firstChild: Element | null = cur.firstElementChild
     if (firstChild) {
@@ -360,6 +372,11 @@ export function buildSoaSnapshot(
     formEditableReady: false,
     childIndex: _childIndex,
     childCount: _childCount,
+    rootNs,
+    hasForeignNs,
+    typeIndex: null,
+    typeCount: null,
+    typeGen: -1,
     nodeToDense: null,
     _spliceCount: 0,
     _splicePos: new Int32Array(8),

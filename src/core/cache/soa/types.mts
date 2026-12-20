@@ -58,6 +58,11 @@ export interface SoaSnapshot {
   formEditableReady: boolean
   childIndex: Int32Array
   childCount: Int32Array
+  rootNs: string | null
+  hasForeignNs: boolean
+  typeIndex: Int32Array | null
+  typeCount: Int32Array | null
+  typeGen: number
   nodeToDense: WeakMap<Element, number> | null
   _spliceCount: number
   _splicePos: Int32Array
