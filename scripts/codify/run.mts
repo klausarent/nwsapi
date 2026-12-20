@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { object } from '@optique/core/constructs'
 import { message } from '@optique/core/message'
-import { withDefault } from '@optique/core/modifiers'
-import { flag } from '@optique/core/primitives'
+import { optional, withDefault } from '@optique/core/modifiers'
+import { flag, option } from '@optique/core/primitives'
+import { string } from '@optique/core/valueparser'
 import { HELP_SHOWN, runCli } from '../lib/cli/parser.mts'
 import { REPO_ROOT } from '../lib/paths.mts'
 import { createResult, emitResult, type ResultFinding } from '../lib/result.mts'
@@ -108,6 +109,7 @@ export function planCodifyChecksDetailed(
     skipRustArtifacts?: boolean | undefined
     all?: boolean | undefined
     changedFiles?: readonly string[] | undefined
+    group?: string | undefined
   } = {},
 ): { steps: CodifyGateStep[]; missingFindings: ResultFinding[] } {
   if (options.all) {
@@ -127,6 +129,9 @@ export function planCodifyChecksDetailed(
   const steps: CodifyGateStep[] = []
   const missingFindings: ResultFinding[] = []
   for (const gate of candidates) {
+    if (options.group && gate.group !== options.group) {
+      continue
+    }
     if (
       options.changedFiles !== undefined &&
       !gateMatchesFiles(gate, options.changedFiles)
@@ -264,6 +269,7 @@ export function runCodifyChecks(
     staged?: boolean | undefined
     changedOnly?: boolean | undefined
     changedFiles?: readonly string[] | undefined
+    group?: string | undefined
     strictMissing?: boolean | undefined
     dryRun?: boolean | undefined
     json?: boolean | undefined
@@ -280,6 +286,7 @@ export function runCodifyChecks(
     skipRustArtifacts: options.skipRustArtifacts,
     all: options.all,
     changedFiles: scopedFiles,
+    group: options.group,
   })
   const activeMissingFindings = enforceMissing ? missingFindings : []
   if (options.dryRun) {
@@ -335,6 +342,8 @@ export function main(
       all: withDefault(flag('--all'), false),
       staged: withDefault(flag('--staged'), false),
       changedOnly: withDefault(flag('--changed-only'), false),
+      files: optional(option('--files', string())),
+      group: optional(option('--group', string())),
       scorecard: withDefault(flag('--scorecard'), false),
       sarif: withDefault(flag('--sarif'), false),
       mineLaws: withDefault(flag('--mine-laws'), false),
@@ -392,6 +401,12 @@ export function main(
     }
     return 0
   }
+  const changedFiles = values.files
+    ? values.files
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean)
+    : undefined
   const result = runCodifyChecks({
     root,
     skipArtifacts: values.skipArtifacts,
@@ -399,6 +414,8 @@ export function main(
     all: values.all,
     staged: values.staged,
     changedOnly: values.changedOnly,
+    changedFiles,
+    group: values.group,
     dryRun: values.dryRun,
     json: values.json,
   })

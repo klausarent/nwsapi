@@ -59,6 +59,10 @@ export function qualificationGates(
   if (existsSync(path.join(root, 'rust/budgets.json'))) {
     gates.push(
       {
+        name: 'rust:audit',
+        args: ['scripts/run.mts', 'scripts/rust/audit/run.mts', '--offline'],
+      },
+      {
         name: 'rust:budget:check',
         args: ['scripts/run.mts', 'scripts/rust/budget/check.mts'],
       },

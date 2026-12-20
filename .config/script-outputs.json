@@ -124,6 +124,27 @@
       "description": "Trained jsdom PyTorch checkpoint."
     },
     {
+      "output": ".config/generated/external-tools.mts",
+      "generator": "scripts/schema/run.mts",
+      "checkArgs": ["--check"],
+      "mode": "verify",
+      "description": "Generated standalone external-tools schema validator."
+    },
+    {
+      "output": ".config/generated/release-receipt.mts",
+      "generator": "scripts/schema/run.mts",
+      "checkArgs": ["--check"],
+      "mode": "verify",
+      "description": "Generated standalone release-receipt schema validator."
+    },
+    {
+      "output": ".config/generated/release-request.mts",
+      "generator": "scripts/schema/run.mts",
+      "checkArgs": ["--check"],
+      "mode": "verify",
+      "description": "Generated standalone release-request schema validator."
+    },
+    {
       "output": "src/core/lookup/type-union-route-decision.generated.mts",
       "generator": "scripts/gen/type-union-route-decision.mts",
       "checkArgs": ["--check"],
@@ -139,6 +160,13 @@
     }
   ],
   "outputDirs": [
+    {
+      "dir": ".config/generated",
+      "ext": ".mts",
+      "recursive": false,
+      "generator": "scripts/schema/run.mts",
+      "description": "Generated standalone JSON schema validator modules."
+    },
     {
       "dir": "assets/repo/bench",
       "ext": ".svg",

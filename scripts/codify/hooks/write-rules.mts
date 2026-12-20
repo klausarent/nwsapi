@@ -92,6 +92,49 @@ export function evaluateWriteContentRules(
   return violations
 }
 
+const PLAN_FILENAME_RE = /(?:^|\/)(?:PLAN\.md|[^/]+-plan\.md)$/iu
+const REPORT_FILENAME_RE =
+  /(?:^|\/)(?:REPORT\.md|[^/]+-(?:report|audit)\.md)$/iu
+const ALLOWED_PLAN_PREFIXES = [
+  '.claude/plans/',
+  'docs/repo/',
+  'docs/fleet/',
+  '.cache/',
+]
+const ALLOWED_REPORT_PREFIXES = [
+  'docs/repo/',
+  'docs/fleet/',
+  '.cache/',
+  '.claude/reports/',
+]
+
+export function evaluatePathLocationRules(normalized: string): HookViolation[] {
+  const violations: HookViolation[] = []
+  if (
+    PLAN_FILENAME_RE.test(normalized) &&
+    !ALLOWED_PLAN_PREFIXES.some(prefix => normalized.startsWith(prefix))
+  ) {
+    violations.push({
+      rule: 'plan-location',
+      message: `Plan document "${normalized}" is outside allowed plan directories.`,
+      guidance:
+        'Store plans under `.claude/plans/`, `.cache/`, or `docs/repo/` rather than repository root.',
+    })
+  }
+  if (
+    REPORT_FILENAME_RE.test(normalized) &&
+    !ALLOWED_REPORT_PREFIXES.some(prefix => normalized.startsWith(prefix))
+  ) {
+    violations.push({
+      rule: 'report-location',
+      message: `Report document "${normalized}" is outside allowed report directories.`,
+      guidance:
+        'Store maintained reports under `docs/repo/` or transient captures under `.cache/`.',
+    })
+  }
+  return violations
+}
+
 export function evaluateWriteRules(
   relPath: string,
   scriptOutputs: readonly string[] = [],
@@ -110,6 +153,7 @@ export function evaluateWriteRules(
         'Update its owning .mts generator in .config/script-outputs.json and regenerate it.',
     })
   }
+  violations.push(...evaluatePathLocationRules(normalized))
   if (content) {
     violations.push(...evaluateWriteContentRules(normalized, content))
   }

@@ -355,6 +355,8 @@
       "intents": [
         "check codify",
         "code as law",
+        "code as law audit",
+        "codify audit",
         "codify scorecard",
         "governance gates",
         "audit codify"
@@ -675,6 +677,21 @@
       "dryRun": true,
       "featured": true,
       "mutates": true
+    },
+    {
+      "name": "codify:state-machines:check",
+      "category": "check",
+      "description": "Audit scripts for implicit multi-boolean state machines instead of explicit state unions or transition tables.",
+      "command": "node scripts/run.mts scripts/codify/state-machines/check.mts",
+      "entry": "scripts/codify/state-machines/check.mts",
+      "keywords": ["codify", "state", "machine", "fsm", "check"],
+      "intents": [
+        "check explicit state machines",
+        "audit state machines",
+        "check boolean flag state machines"
+      ],
+      "json": "native",
+      "mutates": false
     },
     {
       "name": "codify:timeless-docs:check",
@@ -1202,14 +1219,66 @@
       "mutates": false
     },
     {
+      "name": "git:issue",
+      "category": "git",
+      "description": "List, view, comment, label, close, or reopen GitHub issues via gh with dry-run previews.",
+      "command": "node scripts/run.mts scripts/git/issue/run.mts",
+      "entry": "scripts/git/issue/run.mts",
+      "keywords": [
+        "git",
+        "issue",
+        "github",
+        "gh",
+        "triage",
+        "label",
+        "comment"
+      ],
+      "intents": [
+        "list github issues",
+        "triage issues",
+        "view github issue",
+        "comment on issue",
+        "label github issue"
+      ],
+      "replaces": [
+        "gh issue list",
+        "gh issue view",
+        "gh issue comment",
+        "gh issue edit",
+        "gh issue close"
+      ],
+      "json": "native",
+      "dryRun": true,
+      "mutates": true,
+      "featured": true
+    },
+    {
       "name": "git:pr",
       "category": "git",
-      "description": "Preview or open a GitHub pull request for the current branch with clean-branch guards.",
+      "description": "Preview, create-or-update, edit, view (comments/reviews/mergeable), or watch checks on a GitHub pull request.",
       "command": "node scripts/run.mts scripts/git/pr/run.mts",
       "entry": "scripts/git/pr/run.mts",
-      "keywords": ["git", "pr", "pull-request", "github", "gh", "create"],
-      "intents": ["open pull request", "create pr", "submit pr"],
-      "replaces": ["gh pr create"],
+      "keywords": [
+        "git",
+        "pr",
+        "pull-request",
+        "github",
+        "gh",
+        "create",
+        "reviews",
+        "comments",
+        "mergeable",
+        "watch"
+      ],
+      "intents": [
+        "open pull request",
+        "create pr",
+        "submit pr",
+        "watch pr checks",
+        "view pr reviews and comments",
+        "check pr mergeable status"
+      ],
+      "replaces": ["gh pr create", "gh pr view", "gh pr checks", "gh pr edit"],
       "json": "native",
       "dryRun": true,
       "mutates": true,
@@ -1218,9 +1287,28 @@
     {
       "name": "git:ship",
       "category": "git",
-      "description": "Run preflight hygiene, build, check:codify, and safely push the current branch (previews by default).",
+      "description": "Run preflight hygiene, build, check:codify, optional squash/drift check, and safely push the current branch (previews by default).",
       "entry": "scripts/git/ship/run.mts",
-      "keywords": ["git", "ship", "push", "preflight"],
+      "keywords": [
+        "git",
+        "ship",
+        "push",
+        "preflight",
+        "squash",
+        "rebase",
+        "drift"
+      ],
+      "intents": [
+        "ship branch",
+        "squash commits and push",
+        "squash branch and force push",
+        "preflight and push branch"
+      ],
+      "replaces": [
+        "git commit --amend",
+        "git rebase -i",
+        "git push --force-with-lease"
+      ],
       "json": "native",
       "mutates": true,
       "dryRun": true,

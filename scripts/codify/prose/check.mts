@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { message } from '@optique/core/message'
 import { runStandardEntrypoint } from '../../lib/cli/entrypoint.mts'
@@ -11,7 +11,9 @@ export const DEFAULT_PROSE_RECIPE_PATTERNS = [
   'README.md',
   'agents/**/*.md',
   'docs/repo/**/*.md',
-  '.claude/skills/**/SKILL.md',
+  'docs/fleet/**/*.md',
+  '.claude/skills/**/*.md',
+  'rust/**/*.md',
 ] as const
 
 export const HISTORICAL_ARCHIVE_RE =
@@ -155,8 +157,10 @@ export function collectProseRecipeFiles(
   for (const pattern of patterns) {
     for (const file of globSync(pattern, { cwd: root })) {
       const normalized = normalizePath(file)
+      const abs = path.join(root, normalized)
       if (
-        existsSync(path.join(root, normalized)) &&
+        existsSync(abs) &&
+        statSync(abs).isFile() &&
         !HISTORICAL_ARCHIVE_RE.test(normalized)
       ) {
         found.add(normalized)

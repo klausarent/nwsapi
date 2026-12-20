@@ -27,6 +27,7 @@ import { checkCodifyHooks } from '../hooks/check.mts'
 import { checkScriptOutputs } from '../outputs/check.mts'
 import { checkProseRecipes } from '../prose/check.mts'
 import { checkScriptsTestsAndSurface } from '../script-tests/check.mts'
+import { checkExplicitStateMachines } from '../state-machines/check.mts'
 import { checkTimelessDocs } from '../timeless/check.mts'
 import { checkLawUpstreams } from '../upstreams/check.mts'
 import { checkCodifyWiring } from '../wiring/check.mts'
@@ -236,6 +237,11 @@ export function buildCodifyScorecard(root = REPO_ROOT): {
       id: 'codify:upstreams:check',
       category: 'upstreams',
       result: checkLawUpstreams(root),
+    },
+    {
+      id: 'codify:state-machines:check',
+      category: 'quality',
+      result: checkExplicitStateMachines(root),
     },
     {
       id: 'agents:check',

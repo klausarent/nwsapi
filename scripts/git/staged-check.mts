@@ -187,6 +187,27 @@ export async function checkStagedFormat(
   return 0
 }
 
+export async function checkStagedCodify(
+  files: readonly string[],
+  snapshot: string,
+) {
+  if (files.length === 0) {
+    return 0
+  }
+  console.log('[commit] Checking scoped codify gates for staged paths.')
+  const result = await runNodeTool(
+    [
+      path.join(snapshot, 'scripts/run.mts'),
+      'scripts/codify/run.mts',
+      '--skip-artifacts',
+      '--files',
+      files.join(','),
+    ],
+    snapshot,
+  )
+  return result.code ?? 1
+}
+
 export async function checkStagedFiles(root = REPO_ROOT) {
   const stagedFiles = getStagedFiles(root)
   execFileSync('git', ['diff', '--cached', '--check'], {
@@ -234,6 +255,11 @@ export async function checkStagedFiles(root = REPO_ROOT) {
     const languageCode = await checkStagedTranslations(stagedFiles, snapshot)
     if (languageCode !== 0) {
       return languageCode
+    }
+
+    const codifyCode = await checkStagedCodify(stagedFiles, snapshot)
+    if (codifyCode !== 0) {
+      return codifyCode
     }
 
     console.log(

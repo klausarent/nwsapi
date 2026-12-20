@@ -6,10 +6,21 @@ export interface CodifyGateFixCommand {
   requiresOptIn?: 'sync' | undefined
 }
 
+export type CodifyGateGroup =
+  | 'wiring'
+  | 'registry'
+  | 'outputs'
+  | 'prose'
+  | 'hooks'
+  | 'upstreams'
+  | 'quality'
+  | 'rust'
+
 export interface CodifyGateStep {
   name: string
   entry: string
   args: string[]
+  group?: CodifyGateGroup | undefined
   artifactDependent?: boolean | undefined
   required?: boolean | undefined
   pathMatchers?: readonly RegExp[] | undefined
@@ -21,6 +32,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'codify:wiring:check',
     entry: 'scripts/codify/wiring/check.mts',
     args: [],
+    group: 'wiring',
     required: true,
     pathMatchers: [
       /^package\.json$/,
@@ -35,6 +47,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'commands:check',
     entry: 'scripts/commands/check.mts',
     args: [],
+    group: 'registry',
     required: true,
     fixCommand: {
       name: 'commands:update',
@@ -58,6 +71,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'codify:outputs:check',
     entry: 'scripts/codify/outputs/check.mts',
     args: [],
+    group: 'outputs',
     required: true,
     fixCommand: {
       name: 'codify:catalog:update',
@@ -78,6 +92,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'codify:prose:check',
     entry: 'scripts/codify/prose/check.mts',
     args: [],
+    group: 'prose',
     required: true,
     pathMatchers: [
       /^AGENTS\.md$/,
@@ -85,12 +100,15 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
       /^agents\//,
       /^\.claude\/skills\//,
       /^docs\/repo\//,
+      /^docs\/fleet\//,
+      /^rust\/.*\.md$/,
     ],
   },
   {
     name: 'codify:timeless-docs:check',
     entry: 'scripts/codify/timeless/check.mts',
     args: [],
+    group: 'prose',
     required: true,
     fixCommand: {
       name: 'codify:timeless-docs:fix',
@@ -111,6 +129,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'codify:hooks:check',
     entry: 'scripts/codify/hooks/check.mts',
     args: [],
+    group: 'hooks',
     required: true,
     fixCommand: {
       name: 'build:codify',
@@ -125,13 +144,23 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'codify:upstreams:check',
     entry: 'scripts/codify/upstreams/check.mts',
     args: [],
+    group: 'upstreams',
     required: true,
     pathMatchers: [/^scripts\//, /^\.config\/oxlint\.json$/],
+  },
+  {
+    name: 'codify:state-machines:check',
+    entry: 'scripts/codify/state-machines/check.mts',
+    args: [],
+    group: 'quality',
+    required: true,
+    pathMatchers: [/^scripts\//],
   },
   {
     name: 'agents:check',
     entry: 'scripts/agents/check.mts',
     args: [],
+    group: 'prose',
     required: true,
     fixCommand: {
       name: 'setup:agents',
@@ -146,6 +175,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'docs:links:check',
     entry: 'scripts/docs/links/check.mts',
     args: [],
+    group: 'prose',
     required: true,
     pathMatchers: [/\.md$/],
   },
@@ -153,6 +183,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'docs:fleet-enforcers:check',
     entry: 'scripts/docs/fleet-enforcers/check.mts',
     args: [],
+    group: 'prose',
     required: true,
     pathMatchers: [/^docs\/fleet\//, /^AGENTS\.md$/, /^agents\//],
   },
@@ -160,6 +191,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'script-entrypoints:check',
     entry: 'scripts/script-entrypoints/check.mts',
     args: ['--check', '--strict'],
+    group: 'quality',
     required: true,
     pathMatchers: [/^package\.json$/, /^scripts\//],
   },
@@ -167,6 +199,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'scripts:tests:check',
     entry: 'scripts/codify/script-tests/check.mts',
     args: [],
+    group: 'quality',
     required: true,
     pathMatchers: [/^package\.json$/, /^scripts\//, /^test\/repo\/unit\//],
   },
@@ -174,6 +207,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'naming:check',
     entry: 'scripts/naming/check.mts',
     args: [],
+    group: 'quality',
     required: true,
     pathMatchers: [/^src\//, /^scripts\//],
   },
@@ -181,6 +215,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'workflows:check',
     entry: 'scripts/workflows/check.mts',
     args: [],
+    group: 'quality',
     required: true,
     pathMatchers: [/^\.github\//],
   },
@@ -188,6 +223,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'es5-helpers:check',
     entry: 'scripts/es5-helpers/check.mts',
     args: [],
+    group: 'quality',
     artifactDependent: true,
     required: true,
     pathMatchers: [/^src\//, /^scripts\/build\//, /^scripts\/es5-helpers\//],
@@ -196,6 +232,7 @@ export const CORE_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'size:check',
     entry: 'scripts/size/check.mts',
     args: [],
+    group: 'quality',
     artifactDependent: true,
     required: true,
     pathMatchers: [
@@ -211,18 +248,39 @@ export const OPTIONAL_RUST_CODIFY_GATES: readonly CodifyGateStep[] = [
     name: 'rust:gitignore:check',
     entry: 'scripts/rust/gitignore/check.mts',
     args: [],
+    group: 'rust',
     pathMatchers: [/^rust\//, /^\.gitignore$/],
   },
   {
     name: 'rust:budget:check',
     entry: 'scripts/rust/budget/check.mts',
     args: [],
+    group: 'rust',
     pathMatchers: [/^rust\//, /^scripts\/rust\//, /^rust-toolchain\.toml$/],
+  },
+  {
+    name: 'rust:audit',
+    entry: 'scripts/rust/audit/run.mts',
+    args: ['--offline'],
+    group: 'rust',
+    pathMatchers: [/^rust\/Cargo\.(?:toml|lock)$/, /^rust\/deny\.toml$/],
+  },
+  {
+    name: 'rust:abi:check',
+    entry: 'scripts/rust/abi/check.mts',
+    args: [],
+    group: 'rust',
+    pathMatchers: [
+      /^rust\/(?:node|wasm|stream-wasm)\/src\//,
+      /^src\/adapter\/(?:native|wasm)\/types\.mts$/,
+      /^scripts\/rust\/abi\//,
+    ],
   },
   {
     name: 'sync:3-ts:check',
     entry: 'scripts/sync/3-ts/check.mts',
     args: [],
+    group: 'rust',
     fixCommand: {
       name: 'sync:3-ts',
       entry: 'scripts/sync/3-ts/run.mts',

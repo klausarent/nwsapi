@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "generator": "scripts/codify/catalog/update.mts",
-  "commandCount": 211,
-  "entrypointCount": 222,
-  "indexedScriptCount": 532,
+  "commandCount": 213,
+  "entrypointCount": 224,
+  "indexedScriptCount": 536,
   "commands": [
     {
       "name": "agents:check",
@@ -167,7 +167,7 @@
       "replaces": [],
       "guarded": true,
       "help": true,
-      "flagCount": 4
+      "flagCount": 5
     },
     {
       "name": "bench:jsdom",
@@ -581,6 +581,8 @@
       "intents": [
         "check codify",
         "code as law",
+        "code as law audit",
+        "codify audit",
         "codify scorecard",
         "governance gates",
         "audit codify"
@@ -588,7 +590,7 @@
       "replaces": [],
       "guarded": true,
       "help": true,
-      "flagCount": 12
+      "flagCount": 14
     },
     {
       "name": "chrome:update",
@@ -1001,6 +1003,26 @@
       "guarded": true,
       "help": true,
       "flagCount": 2
+    },
+    {
+      "name": "codify:state-machines:check",
+      "category": "check",
+      "description": "Audit scripts for implicit multi-boolean state machines instead of explicit state unions or transition tables.",
+      "entry": "scripts/codify/state-machines/check.mts",
+      "mutates": false,
+      "dryRun": false,
+      "json": "native",
+      "featured": false,
+      "keywords": ["codify", "state", "machine", "fsm", "check"],
+      "intents": [
+        "check explicit state machines",
+        "audit state machines",
+        "check boolean flag state machines"
+      ],
+      "replaces": [],
+      "guarded": true,
+      "help": true,
+      "flagCount": 0
     },
     {
       "name": "codify:timeless-docs:check",
@@ -1819,36 +1841,107 @@
       "flagCount": 2
     },
     {
+      "name": "git:issue",
+      "category": "git",
+      "description": "List, view, comment, label, close, or reopen GitHub issues via gh with dry-run previews.",
+      "entry": "scripts/git/issue/run.mts",
+      "mutates": true,
+      "dryRun": true,
+      "json": "native",
+      "featured": true,
+      "keywords": [
+        "git",
+        "issue",
+        "github",
+        "gh",
+        "triage",
+        "label",
+        "comment"
+      ],
+      "intents": [
+        "list github issues",
+        "triage issues",
+        "view github issue",
+        "comment on issue",
+        "label github issue"
+      ],
+      "replaces": [
+        "gh issue list",
+        "gh issue view",
+        "gh issue comment",
+        "gh issue edit",
+        "gh issue close"
+      ],
+      "guarded": true,
+      "help": true,
+      "flagCount": 7
+    },
+    {
       "name": "git:pr",
       "category": "git",
-      "description": "Preview, create, edit, view, or inspect checks on a GitHub pull request with clean-branch guards.",
+      "description": "Preview, create-or-update, edit, view (comments/reviews/mergeable), or watch checks on a GitHub pull request.",
       "entry": "scripts/git/pr/run.mts",
       "mutates": true,
       "dryRun": true,
       "json": "native",
       "featured": true,
-      "keywords": ["git", "pr", "pull-request", "github", "gh", "create"],
-      "intents": ["open pull request", "create pr", "submit pr"],
-      "replaces": ["gh pr create"],
+      "keywords": [
+        "git",
+        "pr",
+        "pull-request",
+        "github",
+        "gh",
+        "create",
+        "reviews",
+        "comments",
+        "mergeable",
+        "watch"
+      ],
+      "intents": [
+        "open pull request",
+        "create pr",
+        "submit pr",
+        "watch pr checks",
+        "view pr reviews and comments",
+        "check pr mergeable status"
+      ],
+      "replaces": ["gh pr create", "gh pr view", "gh pr checks", "gh pr edit"],
       "guarded": true,
       "help": true,
-      "flagCount": 9
+      "flagCount": 14
     },
     {
       "name": "git:ship",
       "category": "git",
-      "description": "Run preflight hygiene, build, check:codify, and optionally push the current branch safely (previews by default).",
+      "description": "Run preflight hygiene, build, check:codify, optional squash/drift check, and safely push the current branch (previews by default).",
       "entry": "scripts/git/ship/run.mts",
       "mutates": true,
       "dryRun": true,
       "json": "native",
       "featured": true,
-      "keywords": ["git", "ship", "push", "preflight"],
-      "intents": [],
-      "replaces": [],
+      "keywords": [
+        "git",
+        "ship",
+        "push",
+        "preflight",
+        "squash",
+        "rebase",
+        "drift"
+      ],
+      "intents": [
+        "ship branch",
+        "squash commits and push",
+        "squash branch and force push",
+        "preflight and push branch"
+      ],
+      "replaces": [
+        "git commit --amend",
+        "git rebase -i",
+        "git push --force-with-lease"
+      ],
       "guarded": true,
       "help": true,
-      "flagCount": 3
+      "flagCount": 9
     },
     {
       "name": "git:sync",
@@ -4038,7 +4131,7 @@
         "runSuitePass"
       ],
       "hasCommandMeta": false,
-      "flagCount": 4,
+      "flagCount": 5,
       "guarded": true,
       "help": true
     },
@@ -6302,6 +6395,7 @@
         "detectShellOutputWrite",
         "evaluateShellRules",
         "evaluateShellSafetyRules",
+        "evaluateShellSecurityRules",
         "findShellRedirect",
         "stripQuotedShellArgs"
       ],
@@ -6337,6 +6431,7 @@
     {
       "file": "scripts/codify/hooks/write-rules.mts",
       "exports": [
+        "evaluatePathLocationRules",
         "evaluateWriteContentRules",
         "evaluateWriteRules",
         "isGeneratedPath",
@@ -6357,6 +6452,8 @@
         "computeTermScore",
         "computeVerbMultiplier",
         "loadCommandRegistry",
+        "loadPlaybookCommandEntries",
+        "loadRoutableCommands",
         "normalizeIntentText",
         "rankCommandIntent",
         "stemIngToken",
@@ -6378,7 +6475,8 @@
         "mineLawCandidates",
         "mineProseFromText",
         "mineShellHistoryCandidates",
-        "mineSuppressionCandidates"
+        "mineSuppressionCandidates",
+        "tallySuppressionPattern"
       ],
       "hasCommandMeta": false,
       "flagCount": 4,
@@ -6455,7 +6553,7 @@
         "serializeGateStep"
       ],
       "hasCommandMeta": false,
-      "flagCount": 12,
+      "flagCount": 14,
       "guarded": true,
       "help": true
     },
@@ -6516,6 +6614,19 @@
       ],
       "hasCommandMeta": false,
       "flagCount": 2,
+      "guarded": true,
+      "help": true
+    },
+    {
+      "file": "scripts/codify/state-machines/check.mts",
+      "exports": [
+        "checkExplicitStateMachines",
+        "main",
+        "scanImplicitStateMachinesInText",
+        "STATE_MACHINE_ALLOW_RE"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
       "guarded": true,
       "help": true
     },
@@ -7260,7 +7371,7 @@
     },
     {
       "file": "scripts/fix.mts",
-      "exports": ["fixCode"],
+      "exports": ["fixCode", "formatRustIfPresent"],
       "hasCommandMeta": false,
       "flagCount": 1,
       "guarded": true,
@@ -7605,6 +7716,24 @@
       "help": true
     },
     {
+      "file": "scripts/git/issue/run.mts",
+      "exports": [
+        "buildGhIssueArgs",
+        "commandMeta",
+        "defaultExecuteGhIssue",
+        "isMutatingIssueAction",
+        "ISSUE_ACTIONS",
+        "main",
+        "parseIssueOutput",
+        "runGitIssue",
+        "validateIssueOptions"
+      ],
+      "hasCommandMeta": true,
+      "flagCount": 7,
+      "guarded": true,
+      "help": true
+    },
+    {
       "file": "scripts/git/partial/checkout.mts",
       "exports": [
         "applySparse",
@@ -7642,18 +7771,64 @@
       "help": true
     },
     {
-      "file": "scripts/git/pr/run.mts",
+      "file": "scripts/git/pr/args.mts",
       "exports": [
         "buildGhPrArgs",
-        "commandMeta",
+        "buildPrViewFields",
         "defaultExecuteGhPr",
-        "executeMutatingPrAction",
         "executeWithTempBodyFile",
-        "main",
+        "findExistingOpenPr",
         "resolvePrAction",
-        "runGitPr",
-        "runReadOnlyPrAction",
         "validateMutatingPrFindings"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
+    },
+    {
+      "file": "scripts/git/pr/run.mts",
+      "exports": [
+        "buildMutatingPrPreview",
+        "commandMeta",
+        "executeMutatingPrAction",
+        "main",
+        "runGitPr",
+        "runReadOnlyPrAction"
+      ],
+      "hasCommandMeta": true,
+      "flagCount": 14,
+      "guarded": true,
+      "help": true
+    },
+    {
+      "file": "scripts/git/ship/fsm.mts",
+      "exports": [
+        "checkOriginDrift",
+        "createShipStateMachine",
+        "defaultShipCapture",
+        "inspectShipSnapshot",
+        "planSquashSteps",
+        "readRemoteHeadSha",
+        "runGitSync",
+        "SHIP_BRANCH_STATES",
+        "SHIP_BRANCH_TRANSITIONS"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
+    },
+    {
+      "file": "scripts/git/ship/run.mts",
+      "exports": [
+        "commandMeta",
+        "executeGitShipApply",
+        "executeShipCommandSteps",
+        "main",
+        "readGitShipPlan",
+        "runGitShip",
+        "validateShipBranch"
       ],
       "hasCommandMeta": true,
       "flagCount": 9,
@@ -7661,22 +7836,9 @@
       "help": true
     },
     {
-      "file": "scripts/git/ship/run.mts",
-      "exports": [
-        "commandMeta",
-        "executeGitShipApply",
-        "main",
-        "readGitShipPlan",
-        "runGitShip"
-      ],
-      "hasCommandMeta": true,
-      "flagCount": 3,
-      "guarded": true,
-      "help": true
-    },
-    {
       "file": "scripts/git/staged-check.mts",
       "exports": [
+        "checkStagedCodify",
         "checkStagedFiles",
         "checkStagedFormat",
         "checkStagedTranslations",

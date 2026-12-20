@@ -174,10 +174,23 @@ export function runSecurity(root = REPO_ROOT, run: CommandRunner = execute) {
       run,
     )
   }
+  if (existsSync(path.join(root, 'scripts/rust/audit/run.mts'))) {
+    checked(
+      process.execPath,
+      [
+        path.join(root, 'scripts/run.mts'),
+        'scripts/rust/audit/run.mts',
+        '--offline',
+      ],
+      { ...options, interactive: true },
+      run,
+    )
+  }
   return {
     agentshield: true,
     workflows: true,
     skills: skillDirectories(root).length,
+    rustAudit: existsSync(path.join(root, 'scripts/rust/audit/run.mts')),
   }
 }
 

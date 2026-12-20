@@ -29,6 +29,7 @@ Codify replaces prose-only conventions with deterministic, machine-verified repo
 | `codify:timeless-docs:check` | core | `scripts/codify/timeless/check.mts` | `codify:timeless-docs:fix` |
 | `codify:hooks:check` | core | `scripts/codify/hooks/check.mts` | `build:codify` |
 | `codify:upstreams:check` | core | `scripts/codify/upstreams/check.mts` | — |
+| `codify:state-machines:check` | core | `scripts/codify/state-machines/check.mts` | — |
 | `agents:check` | core | `scripts/agents/check.mts` | `setup:agents` |
 | `docs:links:check` | core | `scripts/docs/links/check.mts` | — |
 | `docs:fleet-enforcers:check` | core | `scripts/docs/fleet-enforcers/check.mts` | — |
@@ -40,6 +41,8 @@ Codify replaces prose-only conventions with deterministic, machine-verified repo
 | `size:check` | core | `scripts/size/check.mts` | — |
 | `rust:gitignore:check` | rust | `scripts/rust/gitignore/check.mts` | — |
 | `rust:budget:check` | rust | `scripts/rust/budget/check.mts` | — |
+| `rust:audit` | rust | `scripts/rust/audit/run.mts` | — |
+| `rust:abi:check` | rust | `scripts/rust/abi/check.mts` | — |
 | `sync:3-ts:check` | rust | `scripts/sync/3-ts/check.mts` | `sync:3-ts` |
 
 <!-- gates:end -->

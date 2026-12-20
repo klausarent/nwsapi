@@ -42,8 +42,9 @@
 | `pnpm run wiz` | dev | Agent and contributor router (lookup, doctor, verify, --list, --task, --sweep). |
 | `pnpm run report:serve` | docs | Serve interactive benchmark and docs reports locally via pinned portless or Node HTTP. |
 | `pnpm run git:hygiene` | git | Inspect branch, dirty files, worktree count, and node_modules symlink hygiene. |
-| `pnpm run git:pr` | git | Preview or open a GitHub pull request for the current branch with clean-branch guards. |
-| `pnpm run git:ship` | git | Run preflight hygiene, build, check:codify, and safely push the current branch (previews by default). |
+| `pnpm run git:issue` | git | List, view, comment, label, close, or reopen GitHub issues via gh with dry-run previews. |
+| `pnpm run git:pr` | git | Preview, create-or-update, edit, view (comments/reviews/mergeable), or watch checks on a GitHub pull request. |
+| `pnpm run git:ship` | git | Run preflight hygiene, build, check:codify, optional squash/drift check, and safely push the current branch (previews by default). |
 | `pnpm run git:sync` | git | Safely fetch origin and fast-forward the current branch (previews by default). |
 | `pnpm run worktree:create` | git | Create an isolated git worktree under os.tmpdir() for a branch. |
 | `pnpm run worktree:ensure-deps` | git | Inspect, clean, or transiently link worktree node_modules with guaranteed cleanup. |

@@ -15,7 +15,7 @@ import {
   buildDocumentTokens,
   canExecAction,
   computeTermScore,
-  loadCommandRegistry,
+  loadRoutableCommands,
   normalizeIntentText,
   rankCommandIntent,
   tokenizeIntent,
@@ -42,8 +42,8 @@ export function routeCommandIntent(
   const startedAt = performance.now()
   const root = options.root ?? REPO_ROOT
   const limit = options.limit ?? 8
-  const registry = loadCommandRegistry(root)
-  const matches = rankCommandIntent(registry.commands, intent, limit)
+  const commands = loadRoutableCommands(root)
+  const matches = rankCommandIntent(commands, intent, limit)
   const findings: ResultFinding[] =
     matches.length > 0
       ? []
@@ -116,10 +116,10 @@ export function explainCommandIntent(
   const startedAt = performance.now()
   const root = options.root ?? REPO_ROOT
   const limit = options.limit ?? 5
-  const registry = loadCommandRegistry(root)
+  const commands = loadRoutableCommands(root)
   const normalizedIntent = normalizeIntentText(intent)
   const terms = [...new Set(tokenizeIntent(intent))]
-  const docs = registry.commands.map(buildDocumentTokens)
+  const docs = commands.map(buildDocumentTokens)
   const totalDocs = Math.max(docs.length, 1)
   const idfByTerm = Object.fromEntries(
     terms.map(term => {
@@ -128,11 +128,9 @@ export function explainCommandIntent(
       return [term, { df, idf }]
     }),
   )
-  const matches = rankCommandIntent(registry.commands, intent, limit)
+  const matches = rankCommandIntent(commands, intent, limit)
   const top = matches[0]
-  const topEntry = top
-    ? registry.commands.find(c => c.name === top.name)
-    : undefined
+  const topEntry = top ? commands.find(c => c.name === top.name) : undefined
   const preconditions = top
     ? probeCommandPreconditions(root, top, topEntry?.preconditions)
     : []
@@ -195,10 +193,9 @@ export function executeTopMatch(
   spawn = spawnSync,
 ): number {
   const runner = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+  const parts = match.name.split(/\s+/u)
   const runArgs =
-    extraArgs.length > 0
-      ? ['run', match.name, ...extraArgs]
-      : ['run', match.name]
+    extraArgs.length > 0 ? ['run', ...parts, ...extraArgs] : ['run', ...parts]
   const result = spawn(runner, runArgs, {
     cwd: root,
     env: process.env,

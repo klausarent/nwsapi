@@ -347,8 +347,17 @@ export async function main(
           option('--threshold', integer({ min: 1, max: 100 })),
           3,
         ),
+        failOnRegressionPct: optional(
+          option('--fail-on-regression-pct', integer({ min: 1, max: 100 })),
+        ),
       },
-      extraOptions: ['--baseline', '--suite', '--rounds', '--threshold'],
+      extraOptions: [
+        '--baseline',
+        '--suite',
+        '--rounds',
+        '--threshold',
+        '--fail-on-regression-pct',
+      ],
     },
     args,
     values =>
@@ -356,7 +365,7 @@ export async function main(
         baseline: values.baseline ?? 'HEAD',
         suite: values.suite,
         rounds: values.rounds,
-        thresholdPct: values.threshold,
+        thresholdPct: values.failOnRegressionPct ?? values.threshold,
         dryRun: values.dryRun,
         root,
       }),

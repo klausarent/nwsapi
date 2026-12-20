@@ -32,6 +32,10 @@ export type HookViolationRule =
   | 'forbidden-bare-dash-pnpm-run'
   | 'timeless-docs'
   | 'source-invariants'
+  | 'plan-location'
+  | 'report-location'
+  | 'unsafe-file-deletion'
+  | 'shell-security'
 
 export interface HookViolation {
   rule: HookViolationRule
@@ -51,6 +55,12 @@ export const COMMAND_REDIRECT_RULES: readonly CommandRedirectRule[] = [
     pattern: /(?:^|[;&|]\s*)gh\s+pr\s+(?:create|edit|view|checks)\b/u,
     canonicalCommand: 'pnpm run git:pr',
     reason: 'Use canonical PR helper instead of raw `gh pr`.',
+  },
+  {
+    pattern:
+      /(?:^|[;&|]\s*)gh\s+issue\s+(?:list|view|comment|edit|close|reopen)\b/u,
+    canonicalCommand: 'pnpm run git:issue',
+    reason: 'Use canonical issue helper instead of raw `gh issue`.',
   },
   {
     pattern: /(?:^|[;&|]\s*)gh\s+run\s+(?:list|view|watch)\b/u,
@@ -159,6 +169,64 @@ const GIT_CLEAN_FDX_RE =
   /(?:^|[;&|]\s*)git\s+clean\b[^\n;&|]*(?:-[A-Za-z]*f[A-Za-z]*[dx]|-[A-Za-z]*[dx][A-Za-z]*f)/u
 const BARE_DASH_PNPM_RUN_RE =
   /(?:^|[;&|]\s*)pnpm\s+run\s+(?:do|play)\s+[^\n;&|]*\s--\s+--/u
+const RM_RF_CMD_RE =
+  /(?:^|[;&|]\s*)rm\s+(?:-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r|--recursive\s+--force|--force\s+--recursive)\s+([^\n;&|]+)/gu
+const SAFE_RM_TARGET_RE =
+  /^(?:\.?\/?(?:\.cache|\.tmp|dist|coverage|rust\/target)(?:\/|$)|\/(?:private\/)?tmp\/|\/var\/folders\/)/u
+const CHMOD_777_RE = /(?:^|[;&|]\s*)chmod\s+(?:-R\s+)?0?777\b/u
+const SHELL_EVAL_SUBSHELL_RE = /(?:^|[;&|]\s*)eval\s+["']?\$\(/u
+const SECRET_EXFIL_RE =
+  /\b(?:curl|wget|nc|ncat)\b[^\n;&|]*(?:\.env\b|\.npmrc\b|id_rsa\b|GITHUB_TOKEN\b|NPM_TOKEN\b)/u
+
+export function evaluateShellSecurityRules(
+  stripped: string,
+  rawCommand: string,
+): HookViolation[] {
+  const violations: HookViolation[] = []
+  for (const match of rawCommand.matchAll(RM_RF_CMD_RE)) {
+    const targets = (match[1] ?? '')
+      .trim()
+      .split(/\s+/u)
+      .filter(tok => tok && !tok.startsWith('-'))
+    const unsafe = targets.find(target => !SAFE_RM_TARGET_RE.test(target))
+    if (unsafe) {
+      violations.push({
+        rule: 'unsafe-file-deletion',
+        message: `Recursive forced deletion \`rm -rf ${unsafe}\` is blocked outside managed scratch/build directories.`,
+        guidance:
+          'Use `pnpm run clean`, `pnpm run worktree:sweep`, or target only `.cache/`, `.tmp/`, `dist/`, or `/tmp/`.',
+      })
+      break
+    }
+  }
+  if (CHMOD_777_RE.test(stripped)) {
+    violations.push({
+      rule: 'shell-security',
+      message:
+        'World-writable `chmod 777` is blocked by shell security policy.',
+      guidance:
+        'Use least-privilege permissions (e.g. `chmod 755` or `chmod 600`).',
+    })
+  }
+  if (SHELL_EVAL_SUBSHELL_RE.test(rawCommand)) {
+    violations.push({
+      rule: 'shell-security',
+      message:
+        'Dynamic `eval "$(...)"` execution is blocked by shell security policy.',
+      guidance:
+        'Avoid shell `eval`; pass explicit arguments or use a typed .mts script.',
+    })
+  }
+  if (SECRET_EXFIL_RE.test(rawCommand)) {
+    violations.push({
+      rule: 'shell-security',
+      message: 'Network command referencing secret files or tokens is blocked.',
+      guidance:
+        'Never pass `.env`, `.npmrc`, private keys, or tokens to ad-hoc network commands.',
+    })
+  }
+  return violations
+}
 
 export function stripQuotedShellArgs(command: string): string {
   let out = ''
@@ -406,5 +474,6 @@ export function evaluateShellRules(
     violations.push(evalHit)
   }
   violations.push(...evaluateShellSafetyRules(stripped, trimmed))
+  violations.push(...evaluateShellSecurityRules(stripped, trimmed))
   return violations
 }

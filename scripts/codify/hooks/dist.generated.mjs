@@ -554,6 +554,34 @@ function evaluateWriteContentRules(normalizedPath, content) {
 	}
 	return violations;
 }
+const PLAN_FILENAME_RE = /(?:^|\/)(?:PLAN\.md|[^/]+-plan\.md)$/iu;
+const REPORT_FILENAME_RE = /(?:^|\/)(?:REPORT\.md|[^/]+-(?:report|audit)\.md)$/iu;
+const ALLOWED_PLAN_PREFIXES = [
+	".claude/plans/",
+	"docs/repo/",
+	"docs/fleet/",
+	".cache/"
+];
+const ALLOWED_REPORT_PREFIXES = [
+	"docs/repo/",
+	"docs/fleet/",
+	".cache/",
+	".claude/reports/"
+];
+function evaluatePathLocationRules(normalized) {
+	const violations = [];
+	if (PLAN_FILENAME_RE.test(normalized) && !ALLOWED_PLAN_PREFIXES.some((prefix) => normalized.startsWith(prefix))) violations.push({
+		rule: "plan-location",
+		message: `Plan document "${normalized}" is outside allowed plan directories.`,
+		guidance: "Store plans under `.claude/plans/`, `.cache/`, or `docs/repo/` rather than repository root."
+	});
+	if (REPORT_FILENAME_RE.test(normalized) && !ALLOWED_REPORT_PREFIXES.some((prefix) => normalized.startsWith(prefix))) violations.push({
+		rule: "report-location",
+		message: `Report document "${normalized}" is outside allowed report directories.`,
+		guidance: "Store maintained reports under `docs/repo/` or transient captures under `.cache/`."
+	});
+	return violations;
+}
 function evaluateWriteRules(relPath, scriptOutputs = [], content) {
 	const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
 	if (!normalized) return [];
@@ -563,6 +591,7 @@ function evaluateWriteRules(relPath, scriptOutputs = [], content) {
 		message: `Direct edit/write to generated output "${normalized}" is blocked.`,
 		guidance: "Update its owning .mts generator in .config/script-outputs.json and regenerate it."
 	});
+	violations.push(...evaluatePathLocationRules(normalized));
 	if (content) violations.push(...evaluateWriteContentRules(normalized, content));
 	return violations;
 }
@@ -574,6 +603,11 @@ const COMMAND_REDIRECT_RULES = [
 		pattern: /(?:^|[;&|]\s*)gh\s+pr\s+(?:create|edit|view|checks)\b/u,
 		canonicalCommand: "pnpm run git:pr",
 		reason: "Use canonical PR helper instead of raw `gh pr`."
+	},
+	{
+		pattern: /(?:^|[;&|]\s*)gh\s+issue\s+(?:list|view|comment|edit|close|reopen)\b/u,
+		canonicalCommand: "pnpm run git:issue",
+		reason: "Use canonical issue helper instead of raw `gh issue`."
 	},
 	{
 		pattern: /(?:^|[;&|]\s*)gh\s+run\s+(?:list|view|watch)\b/u,
@@ -660,6 +694,41 @@ const BYPASS_GIT_HOOKS_OR_SIGNING_RE = /(?:^|[;&|]\s*)git\s+(?:commit|push|merge
 const GIT_RESET_HARD_RE = /(?:^|[;&|]\s*)git\s+reset\s+--hard\b/u;
 const GIT_CLEAN_FDX_RE = /(?:^|[;&|]\s*)git\s+clean\b[^\n;&|]*(?:-[A-Za-z]*f[A-Za-z]*[dx]|-[A-Za-z]*[dx][A-Za-z]*f)/u;
 const BARE_DASH_PNPM_RUN_RE = /(?:^|[;&|]\s*)pnpm\s+run\s+(?:do|play)\s+[^\n;&|]*\s--\s+--/u;
+const RM_RF_CMD_RE = /(?:^|[;&|]\s*)rm\s+(?:-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r|--recursive\s+--force|--force\s+--recursive)\s+([^\n;&|]+)/gu;
+const SAFE_RM_TARGET_RE = /^(?:\.?\/?(?:\.cache|\.tmp|dist|coverage|rust\/target)(?:\/|$)|\/(?:private\/)?tmp\/|\/var\/folders\/)/u;
+const CHMOD_777_RE = /(?:^|[;&|]\s*)chmod\s+(?:-R\s+)?0?777\b/u;
+const SHELL_EVAL_SUBSHELL_RE = /(?:^|[;&|]\s*)eval\s+["']?\$\(/u;
+const SECRET_EXFIL_RE = /\b(?:curl|wget|nc|ncat)\b[^\n;&|]*(?:\.env\b|\.npmrc\b|id_rsa\b|GITHUB_TOKEN\b|NPM_TOKEN\b)/u;
+function evaluateShellSecurityRules(stripped, rawCommand) {
+	const violations = [];
+	for (const match of rawCommand.matchAll(RM_RF_CMD_RE)) {
+		const unsafe = (match[1] ?? "").trim().split(/\s+/u).filter((tok) => tok && !tok.startsWith("-")).find((target) => !SAFE_RM_TARGET_RE.test(target));
+		if (unsafe) {
+			violations.push({
+				rule: "unsafe-file-deletion",
+				message: `Recursive forced deletion \`rm -rf ${unsafe}\` is blocked outside managed scratch/build directories.`,
+				guidance: "Use `pnpm run clean`, `pnpm run worktree:sweep`, or target only `.cache/`, `.tmp/`, `dist/`, or `/tmp/`."
+			});
+			break;
+		}
+	}
+	if (CHMOD_777_RE.test(stripped)) violations.push({
+		rule: "shell-security",
+		message: "World-writable `chmod 777` is blocked by shell security policy.",
+		guidance: "Use least-privilege permissions (e.g. `chmod 755` or `chmod 600`)."
+	});
+	if (SHELL_EVAL_SUBSHELL_RE.test(rawCommand)) violations.push({
+		rule: "shell-security",
+		message: "Dynamic `eval \"$(...)\"` execution is blocked by shell security policy.",
+		guidance: "Avoid shell `eval`; pass explicit arguments or use a typed .mts script."
+	});
+	if (SECRET_EXFIL_RE.test(rawCommand)) violations.push({
+		rule: "shell-security",
+		message: "Network command referencing secret files or tokens is blocked.",
+		guidance: "Never pass `.env`, `.npmrc`, private keys, or tokens to ad-hoc network commands."
+	});
+	return violations;
+}
 function stripQuotedShellArgs(command) {
 	let out = "";
 	let quote = "";
@@ -793,6 +862,7 @@ function evaluateShellRules(command, options = {}) {
 	const evalHit = detectInlineEvalViolation(trimmed, options.maxInlineChars ?? 160);
 	if (evalHit) violations.push(evalHit);
 	violations.push(...evaluateShellSafetyRules(stripped, trimmed));
+	violations.push(...evaluateShellSecurityRules(stripped, trimmed));
 	return violations;
 }
 

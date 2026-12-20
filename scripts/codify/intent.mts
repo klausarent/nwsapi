@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { REPO_ROOT } from '../lib/paths.mts'
 
@@ -147,6 +147,52 @@ export function loadCommandRegistry(root = REPO_ROOT): CommandRegistry {
   return JSON.parse(
     readFileSync(path.join(root, '.config/commands.json'), 'utf8'),
   ) as CommandRegistry
+}
+
+export function loadPlaybookCommandEntries(root = REPO_ROOT): CommandEntry[] {
+  const playbooksPath = path.join(root, '.config/playbooks.json')
+  if (!existsSync(playbooksPath)) {
+    return []
+  }
+  try {
+    const doc = JSON.parse(readFileSync(playbooksPath, 'utf8')) as {
+      playbooks?: Array<{
+        id: string
+        description: string
+        steps?: Array<{ script: string; args?: string[] }>
+      }>
+    }
+    return (doc.playbooks ?? []).map(pb => ({
+      name: `play ${pb.id}`,
+      category: 'playbook',
+      description: pb.description,
+      command: `pnpm run play ${pb.id}`,
+      keywords: [
+        'play',
+        'playbook',
+        pb.id,
+        ...pb.id.split('-'),
+        ...(pb.steps ?? []).map(step => step.script),
+      ],
+      intents: [
+        `play ${pb.id}`,
+        `run ${pb.id} playbook`,
+        `${pb.id.replaceAll('-', ' ')} playbook`,
+      ],
+      mutates: false,
+      dryRun: true,
+      featured: false,
+    }))
+  } catch {
+    return []
+  }
+}
+
+export function loadRoutableCommands(root = REPO_ROOT): CommandEntry[] {
+  return [
+    ...loadCommandRegistry(root).commands,
+    ...loadPlaybookCommandEntries(root),
+  ]
 }
 
 export function normalizeIntentText(text: string): string {

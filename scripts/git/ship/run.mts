@@ -1,6 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { message } from '@optique/core/message'
-import { withDefault } from '@optique/core/modifiers'
+import { optional, withDefault } from '@optique/core/modifiers'
 import { flag, option } from '@optique/core/primitives'
 import { string } from '@optique/core/valueparser'
 import { runCodifyChecks } from '../../codify/run.mts'
@@ -8,25 +8,92 @@ import { runStandardEntrypoint } from '../../lib/cli/entrypoint.mts'
 import { REPO_ROOT } from '../../lib/paths.mts'
 import { createResult, type ResultFinding } from '../../lib/result.mts'
 import { isMainModule } from '../../lib/run-node.mts'
+import {
+  SHIP_BRANCH_STATES,
+  checkOriginDrift,
+  createShipStateMachine,
+  inspectShipSnapshot,
+  planSquashSteps,
+  type ShipCaptureFn,
+  type ShipCommandStep,
+  type ShipRepoSnapshot,
+} from './fsm.mts'
+
+export {
+  SHIP_BRANCH_STATES,
+  SHIP_BRANCH_TRANSITIONS,
+  checkOriginDrift,
+  createShipStateMachine,
+  inspectShipSnapshot,
+  planSquashSteps,
+} from './fsm.mts'
 
 export const commandMeta = {
   name: 'git:ship',
   category: 'git',
   description:
-    'Run preflight hygiene, build, check:codify, and optionally push the current branch safely (previews by default).',
+    'Run preflight hygiene, build, check:codify, optional squash/drift check, and safely push the current branch (previews by default).',
   dryRun: true,
 } as const
 
-export function executeGitShipApply(
+export function validateShipBranch(branch: string): ResultFinding[] {
+  if (branch === 'prerelease/3-rs') {
+    return [
+      {
+        severity: 'error',
+        code: 'PROTECTED_SHIP_BRANCH',
+        message:
+          'Refusing to ship prerelease/3-rs directly via git:ship. Use pnpm run git:push:3-rs to preserve single-root history.',
+      },
+    ]
+  }
+  if (!branch || branch === 'master' || branch === 'main') {
+    return [
+      {
+        severity: 'error',
+        code: 'PROTECTED_SHIP_BRANCH',
+        message: `Refusing to ship directly from "${branch || 'detached'}".`,
+      },
+    ]
+  }
+  return []
+}
+
+export function executeShipCommandSteps(
   root: string,
-  remote: string,
-  branch: string,
-  skipBuild: boolean,
+  steps: readonly ShipCommandStep[],
 ): ResultFinding[] {
-  const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-  if (!skipBuild) {
-    const buildRes = spawnSync(pnpm, ['run', 'build'], {
+  for (const [cmd, args] of steps) {
+    const res = spawnSync(cmd, [...args], {
       cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    if (res.status !== 0) {
+      return [
+        {
+          severity: 'error',
+          code: 'GIT_SHIP_STEP_FAILED',
+          message: `${cmd} ${args.join(' ')} failed: ${(res.stderr || res.stdout || `exit ${res.status ?? 1}`).trim()}`,
+        },
+      ]
+    }
+  }
+  return []
+}
+
+export function executeGitShipApply(options: {
+  root: string
+  remote: string
+  branch: string
+  skipBuild: boolean
+  noPush: boolean
+  gitSteps: readonly ShipCommandStep[]
+}): ResultFinding[] {
+  const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+  if (!options.skipBuild) {
+    const buildRes = spawnSync(pnpm, ['run', 'build'], {
+      cwd: options.root,
       env: process.env,
       stdio: 'inherit',
     })
@@ -40,116 +107,180 @@ export function executeGitShipApply(
       ]
     }
   }
-  const codify = runCodifyChecks({ root, json: true })
+  const codify = runCodifyChecks({ root: options.root, json: true })
   if (codify.status === 'failed') {
     return codify.findings
   }
-  const pushRes = spawnSync('git', ['push', remote, branch], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  if (pushRes.status !== 0) {
-    return [
-      {
-        severity: 'error',
-        code: 'GIT_PUSH_FAILED',
-        message: (pushRes.stderr || pushRes.stdout || 'git push failed').trim(),
-      },
-    ]
-  }
-  return []
+  return executeShipCommandSteps(options.root, options.gitSteps)
 }
 
 export function readGitShipPlan(
   root: string,
   remote: string,
   skipBuild: boolean,
+  options: {
+    squash?: boolean | undefined
+    squashRoot?: boolean | undefined
+    base?: string | undefined
+    noEdit?: boolean | undefined
+    noPush?: boolean | undefined
+    commitMessage?: string | undefined
+    checkRemote?: boolean | undefined
+    capture?: ShipCaptureFn | undefined
+  } = {},
 ) {
-  const branch = execFileSync('git', ['branch', '--show-current'], {
-    cwd: root,
-    encoding: 'utf8',
-  }).trim()
-  const status = execFileSync('git', ['status', '--porcelain=v1'], {
-    cwd: root,
-    encoding: 'utf8',
-  }).trim()
-  const findings: ResultFinding[] = []
-  if (branch === 'prerelease/3-rs') {
+  const snapshot: ShipRepoSnapshot = inspectShipSnapshot(root, remote, {
+    checkRemote: options.checkRemote,
+    capture: options.capture,
+  })
+  const findings: ResultFinding[] = validateShipBranch(snapshot.branch)
+  const drift = checkOriginDrift(snapshot, remote, Boolean(options.noPush))
+  if (drift) {
     findings.push({
       severity: 'error',
-      code: 'PROTECTED_SHIP_BRANCH',
-      message:
-        'Refusing to ship prerelease/3-rs directly via git:ship. Use pnpm run git:push:3-rs to preserve single-root history.',
-    })
-  } else if (!branch || branch === 'master' || branch === 'main') {
-    findings.push({
-      severity: 'error',
-      code: 'PROTECTED_SHIP_BRANCH',
-      message: `Refusing to ship directly from "${branch || 'detached'}".`,
+      code: 'REMOTE_ORIGIN_DRIFT',
+      message: drift,
     })
   }
+  const gitSteps: ShipCommandStep[] = options.squash
+    ? planSquashSteps({
+        snapshot,
+        remote,
+        base: options.base ?? `${remote}/master`,
+        squashRoot: Boolean(options.squashRoot),
+        noEdit: Boolean(options.noEdit),
+        noPush: Boolean(options.noPush),
+        message: options.commitMessage ?? 'chore: squash branch commits',
+      })
+    : options.noPush
+      ? []
+      : [['git', ['push', remote, snapshot.branch]]]
   const plan = {
-    branch,
+    branch: snapshot.branch,
     remote,
-    clean: status.length === 0,
+    clean: snapshot.clean,
+    squash: Boolean(options.squash),
+    noPush: Boolean(options.noPush),
     steps: [
-      'Verify non-protected branch and clean working tree.',
+      'Verify non-protected branch, clean working tree, and zero remote drift.',
       ...(skipBuild ? [] : ['pnpm run build']),
       'pnpm run check:codify',
-      `git push ${remote} ${branch}`,
+      ...gitSteps.map(([cmd, args]) => `${cmd} ${args.join(' ')}`),
     ],
   }
-  return { branch, status, findings, plan }
+  return { branch: snapshot.branch, snapshot, findings, gitSteps, plan }
 }
 
 export function runGitShip(options: {
   root?: string | undefined
   remote?: string | undefined
+  base?: string | undefined
+  squash?: boolean | undefined
+  squashRoot?: boolean | undefined
+  noEdit?: boolean | undefined
+  noPush?: boolean | undefined
+  commitMessage?: string | undefined
   apply?: boolean | undefined
   dryRun?: boolean | undefined
   skipBuild?: boolean | undefined
+  capture?: ShipCaptureFn | undefined
 }) {
   const startedAt = performance.now()
+  const fsm = createShipStateMachine()
+  fsm.transition(SHIP_BRANCH_STATES.INSPECTING)
   const root = options.root ?? REPO_ROOT
   const remote = options.remote ?? 'origin'
   const skipBuild = Boolean(options.skipBuild)
-  const { branch, status, findings, plan } = readGitShipPlan(
+  const isApply = Boolean(options.apply) && !options.dryRun
+  const { branch, snapshot, findings, gitSteps, plan } = readGitShipPlan(
     root,
     remote,
     skipBuild,
+    {
+      squash: options.squash,
+      squashRoot: options.squashRoot,
+      base: options.base,
+      noEdit: options.noEdit,
+      noPush: options.noPush,
+      commitMessage: options.commitMessage,
+      checkRemote: isApply,
+      capture: options.capture,
+    },
   )
-  if (options.dryRun || !options.apply) {
+  if (findings.length > 0) {
+    fsm.transition(SHIP_BRANCH_STATES.PREFLIGHT_FAILED)
     return createResult({
       command: 'git:ship',
-      status: findings.length > 0 ? 'failed' : 'preview',
+      status: 'failed',
       startedAt,
       findings,
-      data: plan,
+      data: { ...plan, state: fsm.state, history: fsm.history },
+      nextAction: 'Resolve git:ship preflight findings and rerun.',
+    })
+  }
+  fsm.transition(SHIP_BRANCH_STATES.PLANNING)
+  if (!isApply) {
+    fsm.transition(SHIP_BRANCH_STATES.DRY_RUN)
+    return createResult({
+      command: 'git:ship',
+      status: 'preview',
+      startedAt,
+      data: { ...plan, state: fsm.state, history: fsm.history },
+      nextAction: `pnpm run git:ship --remote ${remote}${options.squash ? ' --squash' : ''} --apply`,
+    })
+  }
+  if (!snapshot.clean) {
+    fsm.transition(SHIP_BRANCH_STATES.EXECUTING)
+    fsm.transition(SHIP_BRANCH_STATES.FAILED)
+    return createResult({
+      command: 'git:ship',
+      status: 'failed',
+      startedAt,
+      findings: [
+        {
+          severity: 'error',
+          code: 'DIRTY_WORKTREE',
+          message:
+            'Working tree must be clean before running git:ship --apply.',
+        },
+      ],
+      data: { ...plan, state: fsm.state, history: fsm.history },
       nextAction:
-        findings.length > 0
-          ? 'Switch to a shippable branch first.'
-          : `pnpm run git:ship --remote ${remote} --apply`,
+        'Commit or stash local changes before running git:ship --apply.',
     })
   }
-  if (status.length > 0) {
-    findings.push({
-      severity: 'error',
-      code: 'DIRTY_WORKTREE',
-      message: 'Working tree must be clean before running git:ship --apply.',
+  if (gitSteps.length === 0) {
+    fsm.transition(SHIP_BRANCH_STATES.NOOP)
+    return createResult({
+      command: 'git:ship',
+      status: 'passed',
+      startedAt,
+      data: { ...plan, state: fsm.state, history: fsm.history },
+      nextAction: null,
     })
   }
-  if (findings.length === 0) {
-    findings.push(...executeGitShipApply(root, remote, branch, skipBuild))
-  }
+  fsm.transition(SHIP_BRANCH_STATES.EXECUTING)
+  const execFindings = executeGitShipApply({
+    root,
+    remote,
+    branch,
+    skipBuild,
+    noPush: Boolean(options.noPush),
+    gitSteps,
+  })
+  fsm.transition(
+    execFindings.length === 0
+      ? SHIP_BRANCH_STATES.DONE
+      : SHIP_BRANCH_STATES.FAILED,
+  )
   return createResult({
     command: 'git:ship',
-    status: findings.length === 0 ? 'passed' : 'failed',
+    status: execFindings.length === 0 ? 'passed' : 'failed',
     startedAt,
-    findings,
-    data: plan,
+    findings: execFindings,
+    data: { ...plan, state: fsm.state, history: fsm.history },
     nextAction:
-      findings.length === 0
+      execFindings.length === 0
         ? null
         : 'Resolve git:ship preflight findings and rerun.',
   })
@@ -163,21 +294,43 @@ export async function main(
   return await runStandardEntrypoint(
     {
       name: 'git:ship',
-      brief: message`Preflight hygiene, build, check:codify, and push current branch safely (previews by default).`,
+      brief: message`Preflight hygiene, build, check:codify, optional --squash with drift check, and push current branch safely (previews by default).`,
       description: commandMeta.description,
-      mutates: true,
+      mutates: values => values.apply && !values.dryRun,
       extraParsers: {
         remote: withDefault(option('--remote', string()), 'origin'),
+        base: optional(option('--base', string())),
+        message: optional(option('--message', string())),
+        squash: withDefault(flag('--squash'), false),
+        root: withDefault(flag('--root'), false),
+        noEdit: withDefault(flag('--no-edit'), false),
+        noPush: withDefault(flag('--no-push'), false),
         apply: withDefault(flag('--apply'), false),
         skipBuild: withDefault(flag('--skip-build'), false),
       },
-      extraOptions: ['--remote', '--apply', '--skip-build'],
+      extraOptions: [
+        '--remote',
+        '--base',
+        '--message',
+        '--squash',
+        '--root',
+        '--no-edit',
+        '--no-push',
+        '--apply',
+        '--skip-build',
+      ],
     },
     args,
     values =>
       runGitShip({
         root,
         remote: values.remote,
+        base: values.base,
+        commitMessage: values.message,
+        squash: values.squash,
+        squashRoot: values.root,
+        noEdit: values.noEdit,
+        noPush: values.noPush,
         apply: values.apply,
         dryRun: values.dryRun,
         skipBuild: values.skipBuild,

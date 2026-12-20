@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { message } from '@optique/core/message'
 import { optional, withDefault } from '@optique/core/modifiers'
@@ -25,6 +25,7 @@ const NORMATIVE_RE =
   /\b(MUST NOT|MUST|NEVER|DO NOT|DON'T|ALWAYS|FORBID(?:DEN)?|INVARIANT)\b/u
 const SUPPRESSION_RE =
   /\b(?:oxlint|eslint)-disable(?:-next-line|-line)?\s+([a-z0-9_/-]+)/iu
+const RUST_ALLOW_RE = /#!?\[allow\(([^)]+)\)\]/u
 const GIT_SIGNAL_RE =
   /\b(?:revert|regression|never|forbid|prevent|enforce|invariant)\b/iu
 const HISTORICAL_ARCHIVE_RE =
@@ -114,6 +115,31 @@ export function mineProseFromText(
   return candidates
 }
 
+export function tallySuppressionPattern(
+  root: string,
+  files: readonly string[],
+  pattern: RegExp,
+  formatRule: (raw: string) => string,
+  counts: Map<string, { count: number; file: string; line: number }>,
+): void {
+  for (const file of files) {
+    const lines = readFileSync(path.join(root, file), 'utf8').split(/\r?\n/)
+    for (let index = 0; index < lines.length; index += 1) {
+      const match = pattern.exec(lines[index]!)
+      if (!match) {
+        continue
+      }
+      const rule = formatRule(match[1]!)
+      const prev = counts.get(rule)
+      counts.set(rule, {
+        count: (prev?.count ?? 0) + 1,
+        file: prev?.file ?? file,
+        line: prev?.line ?? index + 1,
+      })
+    }
+  }
+}
+
 export function mineSuppressionCandidates(
   root: string,
   keywordIndex: Map<string, string[]>,
@@ -121,25 +147,21 @@ export function mineSuppressionCandidates(
   const files = globSync('{scripts,src,.config}/**/*.mts', { cwd: root }).map(
     normalizePath,
   )
+  const rustFiles = globSync('rust/**/*.rs', { cwd: root })
+    .map(normalizePath)
+    .filter(f => !f.startsWith('rust/target/'))
   const counts = new Map<
     string,
     { count: number; file: string; line: number }
   >()
-  for (const file of files) {
-    const lines = readFileSync(path.join(root, file), 'utf8').split(/\r?\n/)
-    for (let index = 0; index < lines.length; index += 1) {
-      const match = SUPPRESSION_RE.exec(lines[index]!)
-      if (match) {
-        const rule = match[1]!
-        const prev = counts.get(rule)
-        counts.set(rule, {
-          count: (prev?.count ?? 0) + 1,
-          file: prev?.file ?? file,
-          line: prev?.line ?? index + 1,
-        })
-      }
-    }
-  }
+  tallySuppressionPattern(root, files, SUPPRESSION_RE, raw => raw, counts)
+  tallySuppressionPattern(
+    root,
+    rustFiles,
+    RUST_ALLOW_RE,
+    raw => `rust:${raw.trim()}`,
+    counts,
+  )
   return [...counts.entries()].map(([rule, info]) => {
     const matchedCheckers = matchCheckersForText(rule, keywordIndex)
     return {
@@ -240,16 +262,20 @@ export function mineLawCandidates(
   const startedAt = performance.now()
   const keywordIndex = collectCodifiedKeywordIndex(root)
   const docFiles = globSync(
-    '{AGENTS.md,README.md,agents/**/*.md,docs/repo/**/*.md}',
+    '{AGENTS.md,README.md,agents/**/*.md,docs/repo/**/*.md,docs/fleet/**/*.md,.claude/skills/**/*.md,rust/**/*.md}',
     {
       cwd: root,
     },
   )
     .map(normalizePath)
-    .filter(
-      file =>
-        existsSync(path.join(root, file)) && !HISTORICAL_ARCHIVE_RE.test(file),
-    )
+    .filter(file => {
+      const abs = path.join(root, file)
+      return (
+        existsSync(abs) &&
+        statSync(abs).isFile() &&
+        !HISTORICAL_ARCHIVE_RE.test(file)
+      )
+    })
     .toSorted((a, b) => a.localeCompare(b))
   const raw: MinedLawCandidate[] = []
   for (const file of docFiles) {

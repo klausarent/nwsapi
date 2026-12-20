@@ -1,6 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { message } from '@optique/core/message'
 import { optional, withDefault } from '@optique/core/modifiers'
@@ -8,131 +6,61 @@ import { flag, option } from '@optique/core/primitives'
 import { string } from '@optique/core/valueparser'
 import { runStandardEntrypoint } from '../../lib/cli/entrypoint.mts'
 import { REPO_ROOT } from '../../lib/paths.mts'
-import { createResult, type ResultFinding } from '../../lib/result.mts'
+import { createResult } from '../../lib/result.mts'
 import { isMainModule } from '../../lib/run-node.mts'
+import {
+  buildGhPrArgs,
+  defaultExecuteGhPr,
+  executeWithTempBodyFile,
+  findExistingOpenPr,
+  resolvePrAction,
+  validateMutatingPrFindings,
+  type GhPrExecutor,
+} from './args.mts'
+
+export {
+  buildGhPrArgs,
+  buildPrViewFields,
+  defaultExecuteGhPr,
+  executeWithTempBodyFile,
+  findExistingOpenPr,
+  resolvePrAction,
+  validateMutatingPrFindings,
+  type GhPrExecutor,
+  type PrAction,
+} from './args.mts'
 
 export const commandMeta = {
   name: 'git:pr',
   category: 'git',
   description:
-    'Preview, create, edit, view, or inspect checks on a GitHub pull request with clean-branch guards.',
+    'Preview, create-or-update, edit, view (comments/reviews/mergeable), or watch checks on a GitHub pull request.',
   dryRun: true,
 } as const
-
-export type PrAction = 'create' | 'view' | 'checks' | 'edit'
-
-export type GhPrExecutor = (
-  root: string,
-  ghArgs: readonly string[],
-) => { status: number | null; stdout: string; stderr: string }
-
-export function defaultExecuteGhPr(
-  root: string,
-  ghArgs: readonly string[],
-): { status: number | null; stdout: string; stderr: string } {
-  const res = spawnSync('gh', [...ghArgs], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  return {
-    status: res.status,
-    stdout: res.stdout ?? '',
-    stderr: res.stderr ?? '',
-  }
-}
-
-export function buildGhPrArgs(options: {
-  action?: PrAction | undefined
-  base: string
-  pr?: string | undefined
-  title?: string | undefined
-  bodyFile?: string | undefined
-  draft?: boolean | undefined
-}): string[] {
-  const action = options.action ?? 'create'
-  if (action === 'view') {
-    return [
-      'pr',
-      'view',
-      ...(options.pr ? [options.pr] : []),
-      '--json',
-      'number,title,state,url,headRefName,baseRefName,isDraft,mergeStateStatus',
-    ]
-  }
-  if (action === 'checks') {
-    return ['pr', 'checks', ...(options.pr ? [options.pr] : [])]
-  }
-  if (action === 'edit') {
-    const ghArgs = ['pr', 'edit', ...(options.pr ? [options.pr] : [])]
-    if (options.title) {
-      ghArgs.push('--title', options.title)
-    }
-    if (options.bodyFile) {
-      ghArgs.push('--body-file', options.bodyFile)
-    }
-    return ghArgs
-  }
-  const ghArgs = ['pr', 'create', '--base', options.base]
-  if (options.title) {
-    ghArgs.push('--title', options.title)
-  } else {
-    ghArgs.push('--fill')
-  }
-  if (options.bodyFile) {
-    ghArgs.push('--body-file', options.bodyFile)
-  }
-  if (options.draft) {
-    ghArgs.push('--draft')
-  }
-  return ghArgs
-}
-
-export function resolvePrAction(options: {
-  view?: boolean | undefined
-  checks?: boolean | undefined
-  edit?: boolean | undefined
-}): PrAction {
-  if (options.view) {
-    return 'view'
-  }
-  if (options.checks) {
-    return 'checks'
-  }
-  if (options.edit) {
-    return 'edit'
-  }
-  return 'create'
-}
-
-export function executeWithTempBodyFile<T>(
-  body: string | undefined,
-  callback: (bodyFile: string | undefined) => T,
-): T {
-  if (body === undefined) {
-    return callback(undefined)
-  }
-  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'nwsapi-pr-body-'))
-  const bodyFile = path.join(tempDir, 'pr-body.md')
-  try {
-    writeFileSync(bodyFile, body, 'utf8')
-    return callback(bodyFile)
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true })
-  }
-}
 
 export function runReadOnlyPrAction(
   action: 'view' | 'checks',
   options: {
     root: string
     pr?: string | undefined
+    watch?: boolean | undefined
+    comments?: boolean | undefined
+    reviews?: boolean | undefined
+    mergeable?: boolean | undefined
     dryRun?: boolean | undefined
     startedAt: number
     execGh: GhPrExecutor
   },
 ) {
-  const ghArgs = buildGhPrArgs({ action, base: '', pr: options.pr })
+  const ghArgs = buildGhPrArgs({
+    action,
+    base: '',
+    pr: options.pr,
+    watch: options.watch,
+    comments: options.comments,
+    reviews: options.reviews,
+    mergeable: options.mergeable,
+  })
   if (options.dryRun) {
     return createResult({
       command: 'git:pr',
@@ -180,32 +108,6 @@ export function runReadOnlyPrAction(
   })
 }
 
-export function validateMutatingPrFindings(
-  action: 'create' | 'edit',
-  branch: string,
-  options: { title?: string | undefined; body?: string | undefined },
-): ResultFinding[] {
-  const findings: ResultFinding[] = []
-  if (
-    action === 'create' &&
-    (!branch || branch === 'master' || branch === 'main')
-  ) {
-    findings.push({
-      severity: 'error',
-      code: 'PROTECTED_SOURCE_BRANCH',
-      message: `Cannot open a PR directly from "${branch || 'detached'}". Create a feature branch first.`,
-    })
-  }
-  if (action === 'edit' && !options.title && options.body === undefined) {
-    findings.push({
-      severity: 'error',
-      code: 'EMPTY_PR_EDIT',
-      message: 'PR edit requires --title and/or --body.',
-    })
-  }
-  return findings
-}
-
 export function executeMutatingPrAction(
   action: 'create' | 'edit',
   options: {
@@ -214,23 +116,56 @@ export function executeMutatingPrAction(
     pr?: string | undefined
     title?: string | undefined
     body?: string | undefined
+    bodyFile?: string | undefined
     draft?: boolean | undefined
     plan: Record<string, unknown>
     startedAt: number
     execGh: GhPrExecutor
   },
 ) {
-  const res = executeWithTempBodyFile(options.body, bodyFile => {
-    const ghArgs = buildGhPrArgs({
-      action,
-      base: options.base,
-      pr: options.pr,
-      title: options.title,
-      bodyFile,
-      draft: options.draft,
-    })
-    return options.execGh(options.root, ghArgs)
-  })
+  let effectiveAction: 'create' | 'edit' = action
+  let effectivePr = options.pr
+  let existingUrl: string | undefined
+  if (action === 'create') {
+    const existing = findExistingOpenPr(options.root, options.execGh)
+    if (existing) {
+      effectiveAction = 'edit'
+      effectivePr = String(existing.number)
+      existingUrl = existing.url
+      if (!options.title && options.body === undefined && !options.bodyFile) {
+        return createResult({
+          command: 'git:pr',
+          status: 'passed',
+          startedAt: options.startedAt,
+          data: {
+            ...options.plan,
+            action: 'existing',
+            prNumber: existing.number,
+            url: existing.url,
+          },
+          nextAction: null,
+        })
+      }
+    }
+  }
+  const resolvedBodyFile = options.bodyFile
+    ? path.resolve(options.root, options.bodyFile)
+    : undefined
+  const res = executeWithTempBodyFile(
+    options.body,
+    bodyFile => {
+      const ghArgs = buildGhPrArgs({
+        action: effectiveAction,
+        base: options.base,
+        pr: effectivePr,
+        title: options.title,
+        bodyFile,
+        draft: options.draft,
+      })
+      return options.execGh(options.root, ghArgs)
+    },
+    resolvedBodyFile,
+  )
   if (res.status !== 0) {
     return createResult({
       command: 'git:pr',
@@ -243,7 +178,7 @@ export function executeMutatingPrAction(
           message: (
             res.stderr ||
             res.stdout ||
-            `gh pr ${action} failed`
+            `gh pr ${effectiveAction} failed`
           ).trim(),
         },
       ],
@@ -255,9 +190,45 @@ export function executeMutatingPrAction(
     command: 'git:pr',
     status: 'passed',
     startedAt: options.startedAt,
-    data: { ...options.plan, url: res.stdout.trim() || undefined },
+    data: {
+      ...options.plan,
+      effectiveAction,
+      url: res.stdout.trim() || existingUrl || undefined,
+    },
     nextAction: null,
   })
+}
+
+export function buildMutatingPrPreview(
+  action: 'create' | 'edit',
+  branch: string,
+  base: string,
+  clean: boolean,
+  options: {
+    pr?: string | undefined
+    title?: string | undefined
+    body?: string | undefined
+    bodyFile?: string | undefined
+    draft?: boolean | undefined
+  },
+) {
+  const previewArgs = buildGhPrArgs({
+    action,
+    base,
+    pr: options.pr,
+    title: options.title,
+    bodyFile:
+      options.bodyFile ??
+      (options.body !== undefined ? '<temp-body-file>' : undefined),
+    draft: options.draft,
+  })
+  return {
+    action,
+    branch,
+    base,
+    clean,
+    command: ['gh', ...previewArgs],
+  }
 }
 
 export function runGitPr(options: {
@@ -266,9 +237,14 @@ export function runGitPr(options: {
   pr?: string | undefined
   title?: string | undefined
   body?: string | undefined
+  bodyFile?: string | undefined
   draft?: boolean | undefined
   view?: boolean | undefined
   checks?: boolean | undefined
+  watch?: boolean | undefined
+  comments?: boolean | undefined
+  reviews?: boolean | undefined
+  mergeable?: boolean | undefined
   edit?: boolean | undefined
   apply?: boolean | undefined
   dryRun?: boolean | undefined
@@ -283,6 +259,10 @@ export function runGitPr(options: {
     return runReadOnlyPrAction(action, {
       root,
       pr: options.pr,
+      watch: options.watch,
+      comments: options.comments,
+      reviews: options.reviews,
+      mergeable: options.mergeable,
       dryRun: options.dryRun,
       startedAt,
       execGh,
@@ -294,27 +274,21 @@ export function runGitPr(options: {
     encoding: 'utf8',
   }).trim()
   const base = options.base ?? 'prerelease/3-ts'
-  const statusText = execFileSync('git', ['status', '--porcelain=v1'], {
-    cwd: root,
-    encoding: 'utf8',
-  }).trim()
-  const findings = validateMutatingPrFindings(action, branch, options)
-  const previewArgs = buildGhPrArgs({
-    action,
-    base,
-    pr: options.pr,
-    title: options.title,
-    bodyFile: options.body !== undefined ? '<temp-body-file>' : undefined,
-    draft: options.draft,
+  const clean =
+    execFileSync('git', ['status', '--porcelain=v1'], {
+      cwd: root,
+      encoding: 'utf8',
+    }).trim().length === 0
+  const findings = validateMutatingPrFindings(action, branch, {
+    ...options,
+    root,
   })
-  const plan = {
-    action,
-    branch,
-    base,
-    clean: statusText.length === 0,
-    command: ['gh', ...previewArgs],
-  }
+  const plan = buildMutatingPrPreview(action, branch, base, clean, options)
   if (options.dryRun || !options.apply) {
+    const previewNext =
+      action === 'edit'
+        ? 'pnpm run git:pr --edit --apply'
+        : `pnpm run git:pr --base ${base} --apply`
     return createResult({
       command: 'git:pr',
       status: findings.length > 0 ? 'failed' : 'preview',
@@ -324,12 +298,10 @@ export function runGitPr(options: {
       nextAction:
         findings.length > 0
           ? 'Resolve PR preflight findings and rerun.'
-          : action === 'edit'
-            ? 'pnpm run git:pr --edit --apply'
-            : `pnpm run git:pr --base ${base} --apply`,
+          : previewNext,
     })
   }
-  if (action === 'create' && statusText.length > 0) {
+  if (action === 'create' && !clean) {
     findings.push({
       severity: 'error',
       code: 'DIRTY_WORKTREE',
@@ -352,6 +324,7 @@ export function runGitPr(options: {
     pr: options.pr,
     title: options.title,
     body: options.body,
+    bodyFile: options.bodyFile,
     draft: options.draft,
     plan,
     startedAt,
@@ -367,17 +340,30 @@ export async function main(
   return await runStandardEntrypoint(
     {
       name: 'git:pr',
-      brief: message`Preview, create, edit, view, or inspect checks on a GitHub pull request via gh with branch safety checks.`,
+      brief: message`Preview, create-or-update, edit, view (--comments/--reviews/--mergeable), or watch checks on a GitHub PR.`,
       description: commandMeta.description,
-      mutates: true,
+      mutates: values =>
+        !(
+          values.view ||
+          values.checks ||
+          values.watch ||
+          values.comments ||
+          values.reviews ||
+          values.mergeable
+        ) && values.apply,
       extraParsers: {
         base: optional(option('--base', string())),
         pr: optional(option('--pr', string())),
         title: optional(option('--title', string())),
         body: optional(option('--body', string())),
+        bodyFile: optional(option('--body-file', string())),
         draft: withDefault(flag('--draft'), false),
         view: withDefault(flag('--view'), false),
         checks: withDefault(flag('--checks'), false),
+        watch: withDefault(flag('--watch'), false),
+        comments: withDefault(flag('--comments'), false),
+        reviews: withDefault(flag('--reviews'), false),
+        mergeable: withDefault(flag('--mergeable'), false),
         edit: withDefault(flag('--edit'), false),
         apply: withDefault(flag('--apply'), false),
       },
@@ -386,9 +372,14 @@ export async function main(
         '--pr',
         '--title',
         '--body',
+        '--body-file',
         '--draft',
         '--view',
         '--checks',
+        '--watch',
+        '--comments',
+        '--reviews',
+        '--mergeable',
         '--edit',
         '--apply',
       ],
@@ -401,9 +392,14 @@ export async function main(
         pr: values.pr,
         title: values.title,
         body: values.body,
+        bodyFile: values.bodyFile,
         draft: values.draft,
         view: values.view,
         checks: values.checks,
+        watch: values.watch,
+        comments: values.comments,
+        reviews: values.reviews,
+        mergeable: values.mergeable,
         edit: values.edit,
         apply: values.apply,
         dryRun: values.dryRun,
