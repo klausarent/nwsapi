@@ -5,7 +5,7 @@ import { message } from '@optique/core/message'
 import { withDefault } from '@optique/core/modifiers'
 import { flag } from '@optique/core/primitives'
 import { checkAgents } from '../../agents/check.mts'
-import { checkInlineWorkflows } from '../../check/workflows.mts'
+import { checkInlineWorkflowsResult } from '../../check/workflows.mts'
 import { checkCommands } from '../../commands/check.mts'
 import { auditFleetEnforcers } from '../../docs/fleet-enforcers/check.mts'
 import { checkDocsLinks } from '../../docs/links/check.mts'
@@ -19,10 +19,15 @@ import {
   type ResultFinding,
 } from '../../lib/result.mts'
 import { isMainModule } from '../../lib/run-node.mts'
-import { checkNaming } from '../../naming/check.mts'
-import { checkScriptEntrypoints } from '../../script-entrypoints/check.mts'
+import { checkNamingResult } from '../../naming/check.mts'
+import { checkScriptEntrypointsResult } from '../../script-entrypoints/check.mts'
 import { checkSizeBudgets } from '../../size/check.mts'
-import { OPTIONAL_RUST_CODIFY_GATES } from '../gates.mts'
+import {
+  CORE_CODIFY_GATES,
+  OPTIONAL_RUST_CODIFY_GATES,
+  type CodifyGateGroup,
+  type CodifyGateStep,
+} from '../gates.mts'
 import { checkCodifyHooks } from '../hooks/check.mts'
 import { checkScriptOutputs } from '../outputs/check.mts'
 import { checkProseRecipes } from '../prose/check.mts'
@@ -196,6 +201,40 @@ export function runOptionalGateSubprocess(
   })
 }
 
+export const CORE_SCORECARD_RUNNERS: Readonly<
+  Record<string, (root: string) => CommandResult>
+> = {
+  'codify:wiring:check': checkCodifyWiring,
+  'commands:check': checkCommands,
+  'codify:outputs:check': checkScriptOutputs,
+  'codify:prose:check': checkProseRecipes,
+  'codify:timeless-docs:check': checkTimelessDocs,
+  'codify:hooks:check': checkCodifyHooks,
+  'codify:upstreams:check': checkLawUpstreams,
+  'codify:state-machines:check': checkExplicitStateMachines,
+  'agents:check': checkAgents,
+  'docs:links:check': checkDocsLinks,
+  'docs:fleet-enforcers:check': auditFleetEnforcers,
+  'script-entrypoints:check': root =>
+    checkScriptEntrypointsResult(root, { strict: true }),
+  'scripts:tests:check': checkScriptsTestsAndSurface,
+  'naming:check': checkNamingResult,
+  'workflows:check': checkInlineWorkflowsResult,
+  'es5-helpers:check': inspectEs5Helpers,
+  'size:check': checkSizeBudgets,
+}
+
+export function runCoreScorecardGate(
+  root: string,
+  gate: CodifyGateStep,
+): CommandResult {
+  const runner = CORE_SCORECARD_RUNNERS[gate.name]
+  if (runner) {
+    return runner(root)
+  }
+  return runOptionalGateSubprocess(root, gate.name, gate.entry, gate.args)
+}
+
 export function buildCodifyScorecard(root = REPO_ROOT): {
   result: CommandResult
   laws: ScorecardLawRow[]
@@ -206,107 +245,11 @@ export function buildCodifyScorecard(root = REPO_ROOT): {
     id: string
     category: ScorecardCategory
     result: CommandResult
-  }> = [
-    {
-      id: 'codify:wiring:check',
-      category: 'wiring',
-      result: checkCodifyWiring(root),
-    },
-    { id: 'commands:check', category: 'registry', result: checkCommands(root) },
-    {
-      id: 'codify:outputs:check',
-      category: 'outputs',
-      result: checkScriptOutputs(root),
-    },
-    {
-      id: 'codify:prose:check',
-      category: 'prose',
-      result: checkProseRecipes(root),
-    },
-    {
-      id: 'codify:timeless-docs:check',
-      category: 'prose',
-      result: checkTimelessDocs(root),
-    },
-    {
-      id: 'codify:hooks:check',
-      category: 'hooks',
-      result: checkCodifyHooks(root),
-    },
-    {
-      id: 'codify:upstreams:check',
-      category: 'upstreams',
-      result: checkLawUpstreams(root),
-    },
-    {
-      id: 'codify:state-machines:check',
-      category: 'quality',
-      result: checkExplicitStateMachines(root),
-    },
-    {
-      id: 'agents:check',
-      category: 'prose',
-      result: checkAgents(root),
-    },
-    {
-      id: 'docs:links:check',
-      category: 'prose',
-      result: checkDocsLinks(root),
-    },
-    {
-      id: 'docs:fleet-enforcers:check',
-      category: 'prose',
-      result: auditFleetEnforcers(root),
-    },
-    {
-      id: 'script-entrypoints:check',
-      category: 'quality',
-      result: wrapThrowingCheck(
-        'script-entrypoints:check',
-        'scripts/script-entrypoints/check.mts',
-        () => {
-          checkScriptEntrypoints(root, { strict: true })
-        },
-      ),
-    },
-    {
-      id: 'scripts:tests:check',
-      category: 'quality',
-      result: checkScriptsTestsAndSurface(root),
-    },
-    {
-      id: 'naming:check',
-      category: 'quality',
-      result: wrapThrowingCheck(
-        'naming:check',
-        'scripts/naming/check.mts',
-        () => {
-          checkNaming()
-        },
-      ),
-    },
-    {
-      id: 'workflows:check',
-      category: 'quality',
-      result: wrapThrowingCheck(
-        'workflows:check',
-        'scripts/check/workflows.mts',
-        () => {
-          checkInlineWorkflows(root)
-        },
-      ),
-    },
-    {
-      id: 'es5-helpers:check',
-      category: 'quality',
-      result: inspectEs5Helpers(root),
-    },
-    {
-      id: 'size:check',
-      category: 'quality',
-      result: checkSizeBudgets(root),
-    },
-  ]
+  }> = CORE_CODIFY_GATES.map(gate => ({
+    id: gate.name,
+    category: (gate.group ?? 'quality') as CodifyGateGroup,
+    result: runCoreScorecardGate(root, gate),
+  }))
 
   if (existsSync(path.join(root, 'rust/Cargo.toml'))) {
     for (const gate of OPTIONAL_RUST_CODIFY_GATES) {

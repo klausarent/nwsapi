@@ -11,6 +11,12 @@ import { REPO_ROOT } from '../lib/paths.mts'
 import { createResult, emitResult, type ResultFinding } from '../lib/result.mts'
 import { isMainModule } from '../lib/run-node.mts'
 import {
+  buildRepoBlobIndex,
+  checkGateCacheHit,
+  readCodifyGateCache,
+  writeCodifyGateCache,
+} from './cache.mts'
+import {
   CORE_CODIFY_GATES,
   OPTIONAL_RUST_CODIFY_GATES,
   type CodifyGateStep,
@@ -223,39 +229,99 @@ export function resolveScopedFiles(
   return undefined
 }
 
+export function formatFailedStepFinding(
+  step: CodifyGateStep,
+  code: number,
+  outcome: { stdout?: string | undefined; stderr: string },
+): ResultFinding {
+  const detail = (outcome.stderr.trim() || outcome.stdout?.trim() || '').split(
+    '\n',
+  )[0]
+  return {
+    severity: 'error',
+    code: 'CODIFY_GATE_FAILED',
+    file: step.entry,
+    message: `${step.name} failed with exit code ${code}${detail ? `: ${detail}` : ''}`,
+  }
+}
+
+export function executeSingleCodifyStep(
+  step: CodifyGateStep,
+  root: string,
+  quiet: boolean,
+  runStep: typeof defaultRunCodifyStep,
+  blobIndex: ReadonlyMap<string, string> | null,
+  cache: ReturnType<typeof readCodifyGateCache> | null,
+) {
+  const { fingerprint, hit } = checkGateCacheHit(step, blobIndex, cache)
+  if (hit) {
+    return {
+      record: {
+        name: step.name,
+        status: 'passed' as const,
+        exitCode: 0,
+        cached: true,
+      },
+      cacheUpdated: false,
+    }
+  }
+  const outcome = runStep(step, root, quiet)
+  const code = outcome.status ?? 1
+  const ok = code === 0
+  const cacheUpdated = Boolean(ok && fingerprint && cache)
+  if (cacheUpdated) {
+    cache!.entries[step.name] = {
+      fingerprint: fingerprint!,
+      passedAt: new Date().toISOString(),
+    }
+  }
+  return {
+    record: {
+      name: step.name,
+      status: ok ? ('passed' as const) : ('failed' as const),
+      exitCode: code,
+    },
+    finding: ok ? undefined : formatFailedStepFinding(step, code, outcome),
+    cacheUpdated,
+  }
+}
+
 export function executeCodifySteps(
   steps: readonly CodifyGateStep[],
   root: string,
   quiet: boolean,
   runStep: typeof defaultRunCodifyStep,
+  useCache = false,
 ) {
   const completed: Array<{
     name: string
     status: 'passed' | 'failed'
     exitCode: number
+    cached?: boolean | undefined
   }> = []
   const findings: ResultFinding[] = []
+  const blobIndex = useCache ? buildRepoBlobIndex(root) : null
+  const cache = blobIndex ? readCodifyGateCache(root) : null
+  let cacheDirty = false
   for (const step of steps) {
-    const outcome = runStep(step, root, quiet)
-    const code = outcome.status ?? 1
-    completed.push({
-      name: step.name,
-      status: code === 0 ? 'passed' : 'failed',
-      exitCode: code,
-    })
-    if (code !== 0) {
-      const detail = (
-        outcome.stderr.trim() ||
-        outcome.stdout?.trim() ||
-        ''
-      ).split('\n')[0]
-      findings.push({
-        severity: 'error',
-        code: 'CODIFY_GATE_FAILED',
-        file: step.entry,
-        message: `${step.name} failed with exit code ${code}${detail ? `: ${detail}` : ''}`,
-      })
+    const res = executeSingleCodifyStep(
+      step,
+      root,
+      quiet,
+      runStep,
+      blobIndex,
+      cache,
+    )
+    completed.push(res.record)
+    if (res.finding) {
+      findings.push(res.finding)
     }
+    if (res.cacheUpdated) {
+      cacheDirty = true
+    }
+  }
+  if (cacheDirty && cache) {
+    writeCodifyGateCache(root, cache)
   }
   return { completed, findings }
 }
@@ -270,6 +336,7 @@ export function runCodifyChecks(
     changedOnly?: boolean | undefined
     changedFiles?: readonly string[] | undefined
     group?: string | undefined
+    cache?: boolean | undefined
     strictMissing?: boolean | undefined
     dryRun?: boolean | undefined
     json?: boolean | undefined
@@ -307,6 +374,7 @@ export function runCodifyChecks(
     root,
     Boolean(options.json),
     options.runStep ?? defaultRunCodifyStep,
+    Boolean(options.cache),
   )
   const findings: ResultFinding[] = [
     ...activeMissingFindings,
@@ -344,6 +412,7 @@ export function main(
       changedOnly: withDefault(flag('--changed-only'), false),
       files: optional(option('--files', string())),
       group: optional(option('--group', string())),
+      cache: withDefault(flag('--cache'), false),
       scorecard: withDefault(flag('--scorecard'), false),
       sarif: withDefault(flag('--sarif'), false),
       mineLaws: withDefault(flag('--mine-laws'), false),
@@ -416,6 +485,7 @@ export function main(
     changedOnly: values.changedOnly,
     changedFiles,
     group: values.group,
+    cache: values.cache,
     dryRun: values.dryRun,
     json: values.json,
   })

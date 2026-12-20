@@ -1,4 +1,5 @@
 import type { HookViolation } from './rules.mts'
+import { sourceInvariantsToHookViolations } from './source-invariants.mts'
 import {
   TIMELESS_HISTORICAL_ARCHIVE_RE,
   isTimelessDocPath,
@@ -10,28 +11,6 @@ export interface ProtectedOutputDirRule {
   ext: string
   recursive?: boolean | undefined
 }
-
-const SOURCE_INVARIANT_RULES: ReadonlyArray<{
-  pattern: RegExp
-  message: string
-  guidance: string
-}> = [
-  {
-    pattern: /from\s+['"]node:fs\/promises['"]/u,
-    message: 'Importing `node:fs/promises` violates repo oxlint policy.',
-    guidance: 'Use synchronous `node:fs` helpers unless explicitly exempt.',
-  },
-  {
-    pattern: /\/\/\s*(?:TODO|FIXME)\b/u,
-    message: 'TODO/FIXME comments are forbidden by `nwsapi/no-todo-comments`.',
-    guidance: 'Resolve the work or track it in a formal issue/plan.',
-  },
-  {
-    pattern: /\bdebugger\s*;?/u,
-    message: '`debugger` statements are forbidden in source and script files.',
-    guidance: 'Remove the `debugger` statement before writing.',
-  },
-]
 
 export function isGeneratedPath(relPath: string): boolean {
   return /(?:^|\/)[^/]+\.generated\.[^/]+$/u.test(relPath)
@@ -79,15 +58,9 @@ export function evaluateWriteContentRules(
       normalizedPath.startsWith('scripts/')) &&
     normalizedPath.endsWith('.mts')
   if (isRepoTs) {
-    for (const rule of SOURCE_INVARIANT_RULES) {
-      if (rule.pattern.test(content)) {
-        violations.push({
-          rule: 'source-invariants',
-          message: `${normalizedPath}: ${rule.message}`,
-          guidance: rule.guidance,
-        })
-      }
-    }
+    violations.push(
+      ...sourceInvariantsToHookViolations(normalizedPath, content),
+    )
   }
   return violations
 }

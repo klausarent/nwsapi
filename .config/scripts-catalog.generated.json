@@ -3,7 +3,7 @@
   "generator": "scripts/codify/catalog/update.mts",
   "commandCount": 213,
   "entrypointCount": 224,
-  "indexedScriptCount": 536,
+  "indexedScriptCount": 538,
   "commands": [
     {
       "name": "agents:check",
@@ -590,7 +590,7 @@
       "replaces": [],
       "guarded": true,
       "help": true,
-      "flagCount": 14
+      "flagCount": 15
     },
     {
       "name": "chrome:update",
@@ -1557,7 +1557,7 @@
       "replaces": [],
       "guarded": true,
       "help": true,
-      "flagCount": 3
+      "flagCount": 4
     },
     {
       "name": "fix:svg",
@@ -5545,12 +5545,18 @@
         "checkCoverageBranchAgnostic",
         "checkForbiddenInlineCommands",
         "checkInlineWorkflows",
+        "checkInlineWorkflowsResult",
         "checkJobCheckoutSteps",
         "checkReusableWorkflow",
         "checkTemplateInjection",
         "checkUnlabelledActionSha",
         "checkWorkflowPermissions",
+        "checkWorkflowRunLineCap",
         "checkZeroDepDirectWorkflowScripts",
+        "collectWorkflowActionFindings",
+        "extractStaticImportsAst",
+        "findTransitiveThirdPartyImport",
+        "MAX_WORKFLOW_RUN_LINES",
         "runStepScripts"
       ],
       "hasCommandMeta": false,
@@ -6290,6 +6296,21 @@
       "help": false
     },
     {
+      "file": "scripts/codify/cache.mts",
+      "exports": [
+        "buildRepoBlobIndex",
+        "checkGateCacheHit",
+        "CODIFY_CACHE_REL_PATH",
+        "computeGateFingerprint",
+        "readCodifyGateCache",
+        "writeCodifyGateCache"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
+    },
+    {
       "file": "scripts/codify/catalog/ast.mts",
       "exports": [
         "astPropertyKey",
@@ -6326,13 +6347,14 @@
     {
       "file": "scripts/codify/fix.mts",
       "exports": [
+        "collectScriptOutputFixSteps",
         "defaultRunFixStep",
         "main",
         "planCodifyFixes",
         "runCodifyFixes"
       ],
       "hasCommandMeta": false,
-      "flagCount": 3,
+      "flagCount": 4,
       "guarded": true,
       "help": true
     },
@@ -6427,6 +6449,21 @@
       "flagCount": 0,
       "guarded": true,
       "help": true
+    },
+    {
+      "file": "scripts/codify/hooks/source-invariants.mts",
+      "exports": [
+        "advanceStringState",
+        "fixSourceInvariants",
+        "lexSourceLines",
+        "scanSourceInvariants",
+        "sourceInvariantsToHookViolations",
+        "stepCodeChar"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
     },
     {
       "file": "scripts/codify/hooks/write-rules.mts",
@@ -6541,6 +6578,8 @@
       "exports": [
         "defaultRunCodifyStep",
         "executeCodifySteps",
+        "executeSingleCodifyStep",
+        "formatFailedStepFinding",
         "gateMatchesFiles",
         "listScopedGitFiles",
         "main",
@@ -6553,7 +6592,7 @@
         "serializeGateStep"
       ],
       "hasCommandMeta": false,
-      "flagCount": 14,
+      "flagCount": 15,
       "guarded": true,
       "help": true
     },
@@ -6575,8 +6614,10 @@
       "file": "scripts/codify/scorecard/run.mts",
       "exports": [
         "buildCodifyScorecard",
+        "CORE_SCORECARD_RUNNERS",
         "findingsToSarif",
         "main",
+        "runCoreScorecardGate",
         "runOptionalGateSubprocess",
         "wrapThrowingCheck"
       ],
@@ -6593,6 +6634,7 @@
         "checkScriptsTestsAndSurface",
         "checkScriptSurface",
         "commandMeta",
+        "extractResolvedScriptImports",
         "GOVERNED_CLI_PREFIXES",
         "main",
         "MAX_SCRIPT_FLAGS"
@@ -8360,7 +8402,13 @@
     },
     {
       "file": "scripts/naming/check.mts",
-      "exports": ["checkNaming", "treePaths"],
+      "exports": [
+        "checkNaming",
+        "checkNamingResult",
+        "collectNamingFindings",
+        "main",
+        "treePaths"
+      ],
       "hasCommandMeta": false,
       "flagCount": 0,
       "guarded": true,
@@ -8682,6 +8730,7 @@
       "file": "scripts/script-entrypoints/check.mts",
       "exports": [
         "checkScriptEntrypoints",
+        "checkScriptEntrypointsResult",
         "discoverScriptEntrypoints",
         "guardedFiles",
         "inspectEntrypointSource",
@@ -10048,7 +10097,7 @@
     },
     {
       "file": "scripts/workflows/check.mts",
-      "exports": [],
+      "exports": ["main"],
       "hasCommandMeta": false,
       "flagCount": 0,
       "guarded": true,

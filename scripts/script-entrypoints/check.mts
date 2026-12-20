@@ -6,6 +6,7 @@ import { withDefault } from '@optique/core/modifiers'
 import { flag } from '@optique/core/primitives'
 import { HELP_SHOWN, runCli } from '../lib/cli/parser.mts'
 import { parse } from '@ultrathink/acorn.rs.wasm'
+import { createResult, type CommandResult } from '../lib/result.mts'
 import { isMainModule } from '../lib/run-node.mts'
 import { normalizePath, REPO_ROOT } from '../lib/paths.mts'
 
@@ -306,6 +307,39 @@ export function discoverScriptEntrypoints(
     })
   }
   return { entrypoints, errors: errors.toSorted((a, b) => a.localeCompare(b)) }
+}
+
+export function checkScriptEntrypointsResult(
+  root = REPO_ROOT,
+  options: { strict?: boolean | undefined } = {},
+): CommandResult {
+  const startedAt = performance.now()
+  const report = discoverScriptEntrypoints(root, options)
+  const findings = report.errors.map(error => {
+    const colon = error.indexOf(': ')
+    const file = colon > 0 ? error.slice(0, colon) : undefined
+    return {
+      severity: 'error' as const,
+      code: 'SCRIPT_ENTRYPOINT_VIOLATION',
+      ...(file ? { file } : {}),
+      message: error,
+    }
+  })
+  return createResult({
+    command: 'script-entrypoints:check',
+    status: findings.length === 0 ? 'passed' : 'failed',
+    startedAt,
+    findings,
+    data: {
+      entrypoints: report.entrypoints.length,
+      packageTargets: report.entrypoints.filter(e => e.packageScripts.length)
+        .length,
+    },
+    nextAction:
+      findings.length === 0
+        ? null
+        : 'Fix the script entrypoint contract violations reported above.',
+  })
 }
 
 export function checkScriptEntrypoints(

@@ -1,7 +1,13 @@
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { parse as parseAst } from '@ultrathink/acorn.rs.wasm'
 import { parse } from 'yaml'
-import { REPO_ROOT } from '../lib/paths.mts'
+import { normalizePath, REPO_ROOT } from '../lib/paths.mts'
+import {
+  createResult,
+  type CommandResult,
+  type ResultFinding,
+} from '../lib/result.mts'
 
 const PINNED_EXTERNAL_ACTIONS = new Map([
   ['actions/cache', '55cc8345863c7cc4c66a329aec7e433d2d1c52a9'],
@@ -251,9 +257,92 @@ export function checkCheckoutBeforeLocalActions(source: string, data: unknown) {
   }
 }
 
+export const MAX_WORKFLOW_RUN_LINES = 15
+
 const DIRECT_NODE_SCRIPT_RE = /\bnode\s+(scripts\/[A-Za-z0-9_./-]+\.mts)\b/g
-const STATIC_IMPORT_RE =
-  /^\s*import\s+(?!type\b)(?:[^'"]+\s+from\s+)?['"]([^'"]+)['"]/gm
+
+export function checkWorkflowRunLineCap(
+  source: string,
+  data: unknown,
+  maxLines = MAX_WORKFLOW_RUN_LINES,
+) {
+  for (const script of runStepScripts(data)) {
+    const lines = script
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line.length > 0 && !line.startsWith('#'))
+    if (lines.length > maxLines) {
+      throw new Error(
+        `${source}: inline \`run:\` block has ${lines.length} non-comment lines (max ${maxLines}). Extract it to a committed script under scripts/ci/.`,
+      )
+    }
+  }
+}
+
+export function extractStaticImportsAst(code: string): string[] {
+  const specs: string[] = []
+  try {
+    const ast = parseAst(code, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      typescript: true,
+    }) as unknown as {
+      body?: Array<{
+        type?: string
+        importKind?: string
+        exportKind?: string
+        source?: { value?: unknown }
+      }>
+    }
+    for (const node of ast.body ?? []) {
+      const isValueImport =
+        node.type === 'ImportDeclaration' && node.importKind !== 'type'
+      const isValueReExport =
+        (node.type === 'ExportNamedDeclaration' ||
+          node.type === 'ExportAllDeclaration') &&
+        node.exportKind !== 'type'
+      if (
+        (isValueImport || isValueReExport) &&
+        typeof node.source?.value === 'string'
+      ) {
+        specs.push(node.source.value)
+      }
+    }
+  } catch {
+    // Fall back to empty if syntax cannot be parsed; typecheck catches syntax errors.
+  }
+  return specs
+}
+
+export function findTransitiveThirdPartyImport(
+  root: string,
+  entryRel: string,
+): { file: string; specifier: string } | undefined {
+  const visited = new Set<string>()
+  const queue = [path.resolve(root, entryRel)]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    if (visited.has(current) || !existsSync(current)) {
+      continue
+    }
+    visited.add(current)
+    const code = readFileSync(current, 'utf8')
+    for (const spec of extractStaticImportsAst(code)) {
+      if (spec.startsWith('node:')) {
+        continue
+      }
+      if (spec.startsWith('./') || spec.startsWith('../')) {
+        queue.push(path.resolve(path.dirname(current), spec))
+        continue
+      }
+      return {
+        file: normalizePath(path.relative(root, current)),
+        specifier: spec,
+      }
+    }
+  }
+  return undefined
+}
 
 export function checkZeroDepDirectWorkflowScripts(
   root: string,
@@ -263,44 +352,27 @@ export function checkZeroDepDirectWorkflowScripts(
   for (const script of runStepScripts(data)) {
     for (const match of script.matchAll(DIRECT_NODE_SCRIPT_RE)) {
       const relScript = match[1]!
-      const fullPath = path.join(root, relScript)
-      if (!existsSync(fullPath)) {
-        continue
-      }
-      const code = readFileSync(fullPath, 'utf8')
-      for (const imp of code.matchAll(STATIC_IMPORT_RE)) {
-        const spec = imp[1]!
-        if (
-          !spec.startsWith('node:') &&
-          !spec.startsWith('./') &&
-          !spec.startsWith('../')
-        ) {
-          throw new Error(
-            `${source}: directly invoked workflow script "${relScript}" statically imports third-party package "${spec}" (breaks before pnpm install). Use Node built-ins or scripts/lib/cli/arguments.mts.`,
-          )
-        }
+      const hit = findTransitiveThirdPartyImport(root, relScript)
+      if (hit) {
+        const via = hit.file === relScript ? '' : ` (via ${hit.file})`
+        throw new Error(
+          `${source}: directly invoked workflow script "${relScript}" statically imports third-party package "${hit.specifier}"${via} (breaks before pnpm install). Use Node built-ins or scripts/lib/cli/arguments.mts.`,
+        )
       }
     }
   }
 }
 
-export function checkInlineWorkflows(root = REPO_ROOT) {
-  const files = globSync('.github/{workflows,actions}/**/*.{yml,yaml}', {
-    cwd: root,
-  })
-  const actions = path.join(root, '.github', 'actions') + path.sep
-  const workflows = path.join(root, '.github', 'workflows') + path.sep
-  for (const file of files) {
-    const raw = readFileSync(path.join(root, file), 'utf8')
-    const data = parse(raw)
-    checkForbiddenInlineCommands(file, data)
-    checkUnlabelledActionSha(file, raw)
-    checkWorkflowPermissions(file, data)
-    checkTemplateInjection(file, data)
-    checkBranchPinConsistency(file, data, root)
-    checkCheckoutBeforeLocalActions(file, data)
-    checkZeroDepDirectWorkflowScripts(root, file, data)
-    for (const reference of actionReferences(data)) {
+export function collectWorkflowActionFindings(
+  root: string,
+  file: string,
+  data: unknown,
+  actions: string,
+  workflows: string,
+  findings: ResultFinding[],
+) {
+  for (const reference of actionReferences(data)) {
+    try {
       if (checkReusableWorkflow(root, file, reference, workflows)) {
         continue
       }
@@ -318,17 +390,109 @@ export function checkInlineWorkflows(root = REPO_ROOT) {
         !reference.startsWith('./.github/actions/') ||
         !directory.startsWith(actions)
       ) {
-        throw new Error(
-          `${file}: ${reference} must use a local action or an approved immutable pin.`,
-        )
+        findings.push({
+          severity: 'error',
+          code: 'WORKFLOW_UNPINNED_ACTION',
+          file,
+          message: `${file}: ${reference} must use a local action or an approved immutable pin.`,
+        })
+        continue
       }
       if (
         !['action.yml', 'action.yaml'].some(name =>
           existsSync(path.join(directory, name)),
         )
       ) {
-        throw new Error(`${file}: local action is missing: ${reference}`)
+        findings.push({
+          severity: 'error',
+          code: 'WORKFLOW_MISSING_LOCAL_ACTION',
+          file,
+          message: `${file}: local action is missing: ${reference}`,
+        })
       }
+    } catch (error) {
+      findings.push({
+        severity: 'error',
+        code: 'WORKFLOW_ACTION_ERROR',
+        file,
+        message: error instanceof Error ? error.message : String(error),
+      })
     }
+  }
+}
+
+export function checkInlineWorkflowsResult(root = REPO_ROOT): CommandResult {
+  const startedAt = performance.now()
+  const files = globSync('.github/{workflows,actions}/**/*.{yml,yaml}', {
+    cwd: root,
+  }).toSorted((a, b) => a.localeCompare(b))
+  const actions = path.join(root, '.github', 'actions') + path.sep
+  const workflows = path.join(root, '.github', 'workflows') + path.sep
+  const findings: ResultFinding[] = []
+  const runCheck = (file: string, code: string, fn: () => void) => {
+    try {
+      fn()
+    } catch (error) {
+      findings.push({
+        severity: 'error',
+        code,
+        file,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  for (const file of files) {
+    const raw = readFileSync(path.join(root, file), 'utf8')
+    const data = parse(raw)
+    runCheck(file, 'WORKFLOW_FORBIDDEN_COMMAND', () =>
+      checkForbiddenInlineCommands(file, data),
+    )
+    runCheck(file, 'WORKFLOW_UNLABELLED_SHA', () =>
+      checkUnlabelledActionSha(file, raw),
+    )
+    runCheck(file, 'WORKFLOW_PERMISSIONS', () =>
+      checkWorkflowPermissions(file, data),
+    )
+    runCheck(file, 'WORKFLOW_TEMPLATE_INJECTION', () =>
+      checkTemplateInjection(file, data),
+    )
+    runCheck(file, 'WORKFLOW_RUN_LINE_CAP', () =>
+      checkWorkflowRunLineCap(file, data),
+    )
+    runCheck(file, 'WORKFLOW_BRANCH_PIN', () =>
+      checkBranchPinConsistency(file, data, root),
+    )
+    runCheck(file, 'WORKFLOW_CHECKOUT_ORDER', () =>
+      checkCheckoutBeforeLocalActions(file, data),
+    )
+    runCheck(file, 'WORKFLOW_DIRECT_SCRIPT_DEP', () =>
+      checkZeroDepDirectWorkflowScripts(root, file, data),
+    )
+    collectWorkflowActionFindings(
+      root,
+      file,
+      data,
+      actions,
+      workflows,
+      findings,
+    )
+  }
+  return createResult({
+    command: 'workflows:check',
+    status: findings.length === 0 ? 'passed' : 'failed',
+    startedAt,
+    findings,
+    data: { checkedFiles: files.length },
+    nextAction:
+      findings.length === 0
+        ? null
+        : 'Fix the GitHub workflow violations reported above.',
+  })
+}
+
+export function checkInlineWorkflows(root = REPO_ROOT) {
+  const result = checkInlineWorkflowsResult(root)
+  if (result.findings.length > 0) {
+    throw new Error(result.findings.map(f => f.message).join('\n'))
   }
 }

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { message } from '@optique/core/message'
 import { withDefault } from '@optique/core/modifiers'
@@ -9,6 +9,10 @@ import { REPO_ROOT } from '../lib/paths.mts'
 import { createResult, type ResultFinding } from '../lib/result.mts'
 import { isMainModule } from '../lib/run-node.mts'
 import { CORE_CODIFY_GATES, OPTIONAL_RUST_CODIFY_GATES } from './gates.mts'
+import {
+  SCRIPT_OUTPUTS_MANIFEST,
+  type ScriptOutputsManifest,
+} from './outputs/check.mts'
 
 export interface CodifyFixStep {
   name: string
@@ -17,15 +21,53 @@ export interface CodifyFixStep {
   description: string
 }
 
+export function collectScriptOutputFixSteps(
+  root: string,
+  seenEntries: ReadonlySet<string>,
+): CodifyFixStep[] {
+  const manifestPath = path.join(root, SCRIPT_OUTPUTS_MANIFEST)
+  if (!existsSync(manifestPath)) {
+    return []
+  }
+  const steps: CodifyFixStep[] = []
+  const addedGenerators = new Set<string>(seenEntries)
+  try {
+    const manifest = JSON.parse(
+      readFileSync(manifestPath, 'utf8'),
+    ) as ScriptOutputsManifest
+    for (const item of manifest.outputs) {
+      if (
+        item.mode !== 'verify' ||
+        addedGenerators.has(item.generator) ||
+        !existsSync(path.join(root, item.generator))
+      ) {
+        continue
+      }
+      addedGenerators.add(item.generator)
+      steps.push({
+        name: `regen:${path.basename(path.dirname(item.generator))}/${path.basename(item.generator, '.mts')}`,
+        entry: item.generator,
+        args: [],
+        description: `Regenerate verified script output ${item.output}.`,
+      })
+    }
+  } catch {
+    // Skip dynamic output regeneration if manifest is unreadable.
+  }
+  return steps
+}
+
 export function planCodifyFixes(
   root = REPO_ROOT,
   options: {
     sync?: boolean | undefined
     verify?: boolean | undefined
     format?: boolean | undefined
+    outputs?: boolean | undefined
   } = {},
 ): CodifyFixStep[] {
   const steps: CodifyFixStep[] = []
+  const seenEntries = new Set<string>()
   const allGates = [...OPTIONAL_RUST_CODIFY_GATES, ...CORE_CODIFY_GATES]
   for (const gate of allGates) {
     const fix = gate.fixCommand
@@ -36,6 +78,7 @@ export function planCodifyFixes(
       continue
     }
     if (existsSync(path.join(root, fix.entry))) {
+      seenEntries.add(fix.entry)
       steps.push({
         name: fix.name,
         entry: fix.entry,
@@ -43,6 +86,9 @@ export function planCodifyFixes(
         description: fix.description,
       })
     }
+  }
+  if (options.outputs) {
+    steps.push(...collectScriptOutputFixSteps(root, seenEntries))
   }
   if (options.format && existsSync(path.join(root, 'scripts/format.mts'))) {
     steps.push({
@@ -94,6 +140,7 @@ export function runCodifyFixes(
     dryRun?: boolean | undefined
     sync?: boolean | undefined
     format?: boolean | undefined
+    outputs?: boolean | undefined
     verify?: boolean | undefined
     json?: boolean | undefined
     runStep?: typeof defaultRunFixStep | undefined
@@ -104,6 +151,7 @@ export function runCodifyFixes(
   const steps = planCodifyFixes(root, {
     sync: options.sync,
     format: options.format,
+    outputs: options.outputs,
     verify: options.verify,
   })
   if (options.dryRun) {
@@ -173,9 +221,10 @@ export async function main(
       extraParsers: {
         sync: withDefault(flag('--sync'), false),
         format: withDefault(flag('--format'), false),
+        outputs: withDefault(flag('--outputs'), false),
         noVerify: withDefault(flag('--no-verify'), false),
       },
-      extraOptions: ['--sync', '--format', '--no-verify'],
+      extraOptions: ['--sync', '--format', '--outputs', '--no-verify'],
     },
     args,
     values =>
@@ -184,6 +233,7 @@ export async function main(
         dryRun: values.dryRun,
         sync: values.sync,
         format: values.format,
+        outputs: values.outputs,
         verify: !values.noVerify,
         json: values.json,
       }),

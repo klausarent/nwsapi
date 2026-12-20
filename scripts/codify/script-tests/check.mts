@@ -106,8 +106,41 @@ export function checkCrossFileParity(root = REPO_ROOT): ResultFinding[] {
         message: `Codify gate "${gate.name}" entrypoint "${gate.entry}" does not exist.`,
       })
     }
+    if (gate.fixCommand && !(gate.fixCommand.name in scripts)) {
+      findings.push({
+        severity: 'error',
+        code: 'PARITY_MISSING_GATE_FIX_SCRIPT',
+        file: 'scripts/codify/gates.mts',
+        message: `Codify gate "${gate.name}" fixCommand "${gate.fixCommand.name}" is absent from package.json#scripts.`,
+      })
+    }
   }
   return findings
+}
+
+const IMPORT_SPECIFIER_RE =
+  /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)/gu
+
+export function extractResolvedScriptImports(
+  root: string,
+  testRelFile: string,
+  source: string,
+): Set<string> {
+  const resolved = new Set<string>()
+  const testDir = path.dirname(path.join(root, testRelFile))
+  for (const match of source.matchAll(IMPORT_SPECIFIER_RE)) {
+    const spec = match[1] ?? match[2]
+    if (!spec || !spec.startsWith('.')) {
+      continue
+    }
+    const targetRel = normalizePath(
+      path.relative(root, path.resolve(testDir, spec)),
+    )
+    if (targetRel.startsWith('scripts/')) {
+      resolved.add(targetRel)
+    }
+  }
+  return resolved
 }
 
 export function checkGovernedCliTests(root = REPO_ROOT): {
@@ -118,9 +151,16 @@ export function checkGovernedCliTests(root = REPO_ROOT): {
   const testFiles = globSync('test/repo/unit/**/*.test.mts', { cwd: root }).map(
     normalizePath,
   )
-  const testCorpus = testFiles.map(file =>
-    readFileSync(path.join(root, file), 'utf8'),
-  )
+  const importedScripts = new Set<string>()
+  const testImportsByFile = new Map<string, Set<string>>()
+  for (const file of testFiles) {
+    const source = readFileSync(path.join(root, file), 'utf8')
+    const imports = extractResolvedScriptImports(root, file, source)
+    testImportsByFile.set(file, imports)
+    for (const target of imports) {
+      importedScripts.add(target)
+    }
+  }
   const governed = globSync('scripts/**/*.mts', { cwd: root })
     .map(normalizePath)
     .filter(
@@ -135,11 +175,7 @@ export function checkGovernedCliTests(root = REPO_ROOT): {
   const untested: string[] = []
   const findings: ResultFinding[] = []
   for (const scriptFile of governed) {
-    const suffix = scriptFile.replace(/^scripts\//, '')
-    const covered = testCorpus.some(
-      source => source.includes(scriptFile) || source.includes(suffix),
-    )
-    if (!covered) {
+    if (!importedScripts.has(scriptFile)) {
       untested.push(scriptFile)
       findings.push({
         severity: 'error',
@@ -147,6 +183,25 @@ export function checkGovernedCliTests(root = REPO_ROOT): {
         file: scriptFile,
         message: `Governed CLI "${scriptFile}" has no unit test importing it under test/repo/unit/.`,
       })
+    }
+  }
+  const cmdPath = path.join(root, '.config/commands.json')
+  if (existsSync(cmdPath)) {
+    const registry = JSON.parse(readFileSync(cmdPath, 'utf8')) as {
+      commands?: Array<{ name: string; entry?: string; testFile?: string }>
+    }
+    for (const cmd of registry.commands ?? []) {
+      if (cmd.testFile && cmd.entry && cmd.entry.startsWith('scripts/')) {
+        const imports = testImportsByFile.get(normalizePath(cmd.testFile))
+        if (imports && !imports.has(normalizePath(cmd.entry))) {
+          findings.push({
+            severity: 'error',
+            code: 'TEST_WIRING_MISMATCH',
+            file: cmd.testFile,
+            message: `Declared testFile "${cmd.testFile}" for command "${cmd.name}" does not import "${cmd.entry}".`,
+          })
+        }
+      }
     }
   }
   return { governedCount: governed.length, untested, findings }
