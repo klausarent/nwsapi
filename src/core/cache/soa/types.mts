@@ -52,7 +52,7 @@ export interface SoaSnapshot {
   classIds: Map<string, number>
   classExact: boolean
   overflowClassNodes: Map<number, Int32Array> | null
-  overflowMembership: Map<number, Uint8Array> | null
+  overflowMembership: Map<number, Uint32Array> | null
   attrIndex: Map<string, AttrIndex> | null
   formFlags: Uint8Array | null
   formEditableReady: boolean

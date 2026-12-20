@@ -202,11 +202,14 @@ export function matchesPos(
 
 function matchesExtraTables(
   idx: number,
-  tables: Uint8Array[],
+  tables: Uint32Array[],
   expected: 0 | 1,
 ): boolean {
+  const word = idx >>> 5
+  const bit = 1 << (idx & 31)
   for (let i = 0, len = tables.length; i < len; i++) {
-    if (tables[i]![idx] !== expected) {
+    const present = (tables[i]![word]! & bit) !== 0
+    if (expected === 1 ? !present : present) {
       return false
     }
   }
@@ -257,8 +260,10 @@ function matchesNegAttrs(
   idx: number,
   idxs: ResolvedStep['negAttrIdxs'],
 ): boolean {
+  const word = idx >>> 5
+  const bit = 1 << (idx & 31)
   for (let i = 0, len = idxs!.length; i < len; i++) {
-    if (idxs![i]!.presence[idx] !== 0) {
+    if ((idxs![i]!.presenceBits[word]! & bit) !== 0) {
       return false
     }
   }
@@ -347,7 +352,7 @@ function matchesLinkPred(
   const tid = snap.tagId[idx]!
   return (
     (tid === s.linkATagId || tid === s.linkAreaTagId) &&
-    s.linkHrefIdx!.presence[idx] === 1
+    (s.linkHrefIdx!.presenceBits[idx >>> 5]! & (1 << (idx & 31))) !== 0
   )
 }
 

@@ -184,7 +184,9 @@ export function createRecalcRunner(
     scope: EngineContext,
     range: SnapRange | null,
   ) => SelectorSetResult,
-): (context?: EngineContext | null) => SelectorSetRecalcResult {
+): ((context?: EngineContext | null) => SelectorSetRecalcResult) & {
+  dispose: () => void
+} {
   const ruleCount = buckets.selectors.length
   const { deps } = buckets
   let invalidationIdx: ReturnType<typeof buildRuleInvalidationIndex> | null =
@@ -195,6 +197,7 @@ export function createRecalcRunner(
   const recalcStampBuf = new Uint32Array(ruleCount)
   let recalcStampCur = 0
   let recalcStates: WeakMap<EngineContext, RecalcScopeState> | null = null
+  const activeObservers = new Set<MutationObserver>()
 
   function tryIncremental(
     scope: EngineContext,
@@ -327,6 +330,9 @@ export function createRecalcRunner(
     nextState.pendingRecords.length = 0
     nextState.pendingOverflow = false
     ensureRecalcObserver(engine, scope, nextState, hooksActive)
+    if (nextState.observer !== null) {
+      activeObservers.add(nextState.observer)
+    }
     if (prev === undefined) {
       recalcStates!.set(scope, nextState)
     }
@@ -346,7 +352,7 @@ export function createRecalcRunner(
     }
   }
 
-  return function recalc(
+  const runner = function recalc(
     context?: EngineContext | null,
   ): SelectorSetRecalcResult {
     const scope: EngineContext = context || engine.doc
@@ -374,5 +380,15 @@ export function createRecalcRunner(
       }
     }
     return runFull(scope, prev, hooksActive)
+  } as ((context?: EngineContext | null) => SelectorSetRecalcResult) & {
+    dispose: () => void
   }
+  runner.dispose = () => {
+    activeObservers.forEach(obs => {
+      obs.disconnect()
+    })
+    activeObservers.clear()
+    recalcStates = null
+  }
+  return runner
 }

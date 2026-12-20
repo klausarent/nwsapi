@@ -90,12 +90,30 @@ function growBuildCols(
   return next
 }
 
-function internTagMissOnly(ids: Map<string, number>, raw: string): number {
+function internTagMissOnly(
+  ids: Map<string, number>,
+  raw: string,
+  aliasRef: { map: Map<string, number> | null },
+  MapCtor: MapConstructor,
+): number {
   const hit = ids.get(raw)
   if (hit !== undefined) {
     return hit
   }
-  return internName(ids, asciiLower(raw))
+  const aliasMap = aliasRef.map
+  if (aliasMap !== null) {
+    const aliasHit = aliasMap.get(raw)
+    if (aliasHit !== undefined) {
+      return aliasHit
+    }
+  }
+  const lower = asciiLower(raw)
+  const id = internName(ids, lower)
+  if (lower !== raw) {
+    const m = aliasMap ?? (aliasRef.map = new MapCtor<string, number>())
+    m.set(raw, id)
+  }
+  return id
 }
 
 function firstElementOfRoot(root: SoaRoot, isShadow: boolean): Element | null {
@@ -218,6 +236,7 @@ export function buildSoaSnapshot(
   const rootNs = firstRoot.namespaceURI
   let hasForeignNs = false
   const tagIds = new MapCtor<string, number>()
+  const tagAliasRef: { map: Map<string, number> | null } = { map: null }
   const idIds = new MapCtor<string, number>()
   const classState: ClassInternState = {
     classIds: new MapCtor<string, number>(),
@@ -250,7 +269,12 @@ export function buildSoaSnapshot(
     if (p >= 0) {
       cols.childCount[p] = cols.childCount[p]! + 1
     }
-    cols.tagId[d] = internTagMissOnly(tagIds, cur.localName)
+    cols.tagId[d] = internTagMissOnly(
+      tagIds,
+      cur.localName,
+      tagAliasRef,
+      MapCtor,
+    )
     hasForeignNs = hasForeignNs || cur.namespaceURI !== rootNs
     cols.idId[d] = internId(idIds, cur)
     internCachedClass(
