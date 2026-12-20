@@ -71,10 +71,10 @@ Use `pnpm run do "<intent>"` or `pnpm run wiz lookup <intent> --json` to search 
 
 | Playbook | Purpose | Steps |
 | --- | --- | --- |
-| `pnpm run play codify-audit` | Run all Code-as-Law governance checks and emit compliance scorecard. | `check:codify` -> `check:codify` |
-| `pnpm run play perf-compare` | Build distribution bundle and preview benchmark comparison plan. | `build` -> `bench:compare` |
+| `pnpm run play codify-audit` | Run all Code-as-Law governance checks and emit compliance scorecard. | `check:codify --scorecard` |
+| `pnpm run play perf-compare` | Build distribution bundle and preview benchmark comparison plan. | `build` -> `bench:compare --dry-run` |
 | `pnpm run play pr-ready` | Build artifacts, run repository checks, codify gates, and unit tests before opening a PR. | `build` -> `check` -> `check:codify` -> `test:unit` |
-| `pnpm run play release-check` | Verify build, size budgets, ES5 helpers, security audit, and release qualification. | `build` -> `es5-helpers:check` -> `size:check` -> `security` -> `release:qualify` |
-| `pnpm run play worktree-bootstrap` | Inspect checkout readiness, git hygiene, and worktree dependency health. | `doctor` -> `worktree:ensure-deps` -> `git:hygiene` |
+| `pnpm run play release-check` | Verify build, size budgets, ES5 helpers, security audit, and release qualification. | `build` -> `es5-helpers:check` -> `size:check` -> `security` -> `release:qualify --dry-run` |
+| `pnpm run play worktree-bootstrap` | Inspect checkout readiness, git hygiene, and worktree dependency health. | `doctor` -> `worktree:ensure-deps --check` -> `git:hygiene` |
 
 <!-- playbooks:end -->

@@ -1,244 +1,48 @@
-import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { message } from '@optique/core/message'
 import { withDefault } from '@optique/core/modifiers'
 import { flag } from '@optique/core/primitives'
-import {
-  CORE_CODIFY_GATES,
-  OPTIONAL_RUST_CODIFY_GATES,
-} from '../codify/gates.mts'
 import { ALL_TASKS, type Task } from '../develop/actions.mts'
 import type { CommandEntry, CommandRegistry } from '../develop/lookup/run.mts'
 import { runStandardEntrypoint } from '../lib/cli/entrypoint.mts'
-import { normalizePath, REPO_ROOT } from '../lib/paths.mts'
+import { REPO_ROOT } from '../lib/paths.mts'
 import { createResult, type ResultFinding } from '../lib/result.mts'
 import { isMainModule } from '../lib/run-node.mts'
 import { parse as parseTomlLines } from '../lib/toml-lite.mts'
-import { loadPlaybooks } from '../play/run.mts'
 import { loadDryRunEntries } from '../run/contract.mts'
+import {
+  COMMANDS_END_MARKER,
+  COMMANDS_START_MARKER,
+  GATES_END_MARKER,
+  GATES_START_MARKER,
+  PLAYBOOKS_END_MARKER,
+  PLAYBOOKS_START_MARKER,
+  SKILLS_END_MARKER,
+  SKILLS_START_MARKER,
+  renderAgentsCommandTable,
+  renderAgentsPlaybooksTable,
+  renderCodifyGatesTable,
+  renderSkillsTable,
+  syncAgentsCommandTable,
+  syncMarkedDocBlock,
+} from './render.mts'
 
-export const COMMANDS_START_MARKER = '<!-- commands:start -->'
-export const COMMANDS_END_MARKER = '<!-- commands:end -->'
-export const PLAYBOOKS_START_MARKER = '<!-- playbooks:start -->'
-export const PLAYBOOKS_END_MARKER = '<!-- playbooks:end -->'
-export const GATES_START_MARKER = '<!-- gates:start -->'
-export const GATES_END_MARKER = '<!-- gates:end -->'
-export const SKILLS_START_MARKER = '<!-- skills:start -->'
-export const SKILLS_END_MARKER = '<!-- skills:end -->'
-
-export function renderAgentsCommandTable(
-  commands: readonly CommandEntry[],
-): string {
-  const featured = commands
-    .filter(entry => entry.featured)
-    .toSorted(
-      (left, right) =>
-        left.category.localeCompare(right.category) ||
-        left.name.localeCompare(right.name),
-    )
-  const rows = featured.map(
-    entry =>
-      `| \`pnpm run ${entry.name}\` | ${entry.category} | ${entry.description} |`,
-  )
-  return [
-    COMMANDS_START_MARKER,
-    '',
-    '## Command routing (generated from `.config/commands.json`)',
-    '',
-    '| Command | Category | Purpose |',
-    '| --- | --- | --- |',
-    ...rows,
-    '',
-    'Use `pnpm run do "<intent>"` or `pnpm run wiz lookup <intent> --json` to search all declared commands.',
-    '',
-    COMMANDS_END_MARKER,
-  ].join('\n')
-}
-
-export function renderAgentsPlaybooksTable(root: string): string {
-  const config = loadPlaybooks(root)
-  const rows = config.playbooks
-    .toSorted((a, b) => a.id.localeCompare(b.id))
-    .map(pb => {
-      const steps = pb.steps.map(s => `\`${s.script}\``).join(' -> ')
-      return `| \`pnpm run play ${pb.id}\` | ${pb.description} | ${steps} |`
-    })
-  return [
-    PLAYBOOKS_START_MARKER,
-    '',
-    '## Playbooks (generated from `.config/playbooks.json`)',
-    '',
-    '| Playbook | Purpose | Steps |',
-    '| --- | --- | --- |',
-    ...rows,
-    '',
-    PLAYBOOKS_END_MARKER,
-  ].join('\n')
-}
-
-export function renderCodifyGatesTable(): string {
-  const all = [
-    ...CORE_CODIFY_GATES.map(g => ({ ...g, scope: 'core' })),
-    ...OPTIONAL_RUST_CODIFY_GATES.map(g => ({ ...g, scope: 'rust' })),
-  ]
-  const rows = all.map(
-    gate =>
-      `| \`${gate.name}\` | ${gate.scope} | \`${gate.entry}\` | ${gate.fixCommand ? `\`${gate.fixCommand.name}\`` : '—'} |`,
-  )
-  return [
-    GATES_START_MARKER,
-    '',
-    '## Codify gates (generated from `scripts/codify/gates.mts`)',
-    '',
-    '| Gate | Scope | Entrypoint | Mechanical Fix |',
-    '| --- | --- | --- | --- |',
-    ...rows,
-    '',
-    GATES_END_MARKER,
-  ].join('\n')
-}
-
-export function renderSkillsTable(root: string): string {
-  const skillFiles = globSync('.claude/skills/*/SKILL.md', { cwd: root })
-    .map(normalizePath)
-    .toSorted((a, b) => a.localeCompare(b))
-  const rows: string[] = []
-  for (const file of skillFiles) {
-    const raw = readFileSync(path.join(root, file), 'utf8')
-    const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)
-    const fm = fmMatch?.[1] ?? ''
-    const name =
-      /^name:\s*['"]?([^'"\n]+)['"]?/m.exec(fm)?.[1]?.trim() ??
-      path.basename(path.dirname(file))
-    const desc =
-      /^description:\s*['"]?([^'"\n]+)['"]?/m.exec(fm)?.[1]?.trim() ??
-      'Repository agent skill.'
-    rows.push(`| \`${name}\` | ${desc} |`)
-  }
-  return [
-    SKILLS_START_MARKER,
-    '',
-    '| Skill | Purpose |',
-    '| --- | --- |',
-    ...rows,
-    '',
-    SKILLS_END_MARKER,
-  ].join('\n')
-}
-
-export function syncMarkedDocBlock(options: {
-  root: string
-  relFile: string
-  startMarker: string
-  endMarker: string
-  expectedBlock: string
-  staleCode: string
-  write: boolean
-  required?: boolean | undefined
-}): ResultFinding[] {
-  const absPath = path.join(options.root, options.relFile)
-  if (!existsSync(absPath)) {
-    return options.required
-      ? [
-          {
-            severity: 'error',
-            code: 'MISSING_DOC_FILE',
-            file: options.relFile,
-            message: `${options.relFile} is missing.`,
-          },
-        ]
-      : []
-  }
-  const current = readFileSync(absPath, 'utf8')
-  const start = current.indexOf(options.startMarker)
-  const end = current.indexOf(options.endMarker)
-  if (start === -1 || end === -1 || end < start) {
-    return options.required
-      ? [
-          {
-            severity: 'error',
-            code: 'MISSING_DOC_MARKERS',
-            file: options.relFile,
-            message: `${options.relFile} must include ${options.startMarker} and ${options.endMarker}.`,
-          },
-        ]
-      : []
-  }
-  const updated =
-    current.slice(0, start) +
-    options.expectedBlock +
-    current.slice(end + options.endMarker.length)
-  if (updated !== current) {
-    if (options.write) {
-      writeFileSync(absPath, updated, 'utf8')
-      return []
-    }
-    return [
-      {
-        severity: 'error',
-        code: options.staleCode,
-        file: options.relFile,
-        message: `${options.relFile} generated block (${options.startMarker}) is out of sync. Run node scripts/run.mts scripts/commands/check.mts --update.`,
-      },
-    ]
-  }
-  return []
-}
-
-export function syncAgentsCommandTable(
-  root: string,
-  commands: readonly CommandEntry[],
-  write: boolean,
-): ResultFinding[] {
-  const findings: ResultFinding[] = []
-  findings.push(
-    ...syncMarkedDocBlock({
-      root,
-      relFile: 'AGENTS.md',
-      startMarker: COMMANDS_START_MARKER,
-      endMarker: COMMANDS_END_MARKER,
-      expectedBlock: renderAgentsCommandTable(commands),
-      staleCode: 'STALE_AGENTS_COMMAND_TABLE',
-      write,
-      required: true,
-    }),
-  )
-  if (existsSync(path.join(root, '.config/playbooks.json'))) {
-    findings.push(
-      ...syncMarkedDocBlock({
-        root,
-        relFile: 'AGENTS.md',
-        startMarker: PLAYBOOKS_START_MARKER,
-        endMarker: PLAYBOOKS_END_MARKER,
-        expectedBlock: renderAgentsPlaybooksTable(root),
-        staleCode: 'STALE_AGENTS_PLAYBOOKS_TABLE',
-        write,
-      }),
-    )
-  }
-  findings.push(
-    ...syncMarkedDocBlock({
-      root,
-      relFile: 'agents/codify.md',
-      startMarker: GATES_START_MARKER,
-      endMarker: GATES_END_MARKER,
-      expectedBlock: renderCodifyGatesTable(),
-      staleCode: 'STALE_CODIFY_GATES_TABLE',
-      write,
-    }),
-  )
-  findings.push(
-    ...syncMarkedDocBlock({
-      root,
-      relFile: 'docs/repo/development/agent-guidance.md',
-      startMarker: SKILLS_START_MARKER,
-      endMarker: SKILLS_END_MARKER,
-      expectedBlock: renderSkillsTable(root),
-      staleCode: 'STALE_SKILLS_TABLE',
-      write,
-    }),
-  )
-  return findings
+export {
+  COMMANDS_END_MARKER,
+  COMMANDS_START_MARKER,
+  GATES_END_MARKER,
+  GATES_START_MARKER,
+  PLAYBOOKS_END_MARKER,
+  PLAYBOOKS_START_MARKER,
+  SKILLS_END_MARKER,
+  SKILLS_START_MARKER,
+  renderAgentsCommandTable,
+  renderAgentsPlaybooksTable,
+  renderCodifyGatesTable,
+  renderSkillsTable,
+  syncAgentsCommandTable,
+  syncMarkedDocBlock,
 }
 
 export function validatePackageScripts(
@@ -479,7 +283,7 @@ export async function main(
       brief: message`Validate .config/commands.json parity with package.json, mise.toml, DRY_RUN_ENTRIES, and generated doc tables.`,
       description:
         'Validate .config/commands.json parity and generated Markdown tables.',
-      mutates: false,
+      mutates: values => values.update,
       extraParsers: {
         update: withDefault(flag('--update'), false),
       },

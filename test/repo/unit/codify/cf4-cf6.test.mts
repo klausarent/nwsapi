@@ -1,7 +1,10 @@
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'vitest'
+import { validateCommitMessage } from '../../../../scripts/git/hooks/run.mts'
+import { parseTomlDocument } from '../../../../scripts/lib/toml-lite.mts'
 import {
   buildScriptsCatalog,
   inspectScriptAst,
@@ -341,4 +344,53 @@ test('regression guards: dry-run on non-dryRun mutator, shell outputDirs write, 
     'single-verified-stage-ready',
   )
   expect(diagnosed.nextAction).toContain('--stage stage-uuid-123')
+})
+
+test('commit-msg hook and validateCommitMessage allow release:, Merge, and Revert consistently', () => {
+  const validSubjects = [
+    'release: reserve 3.0.0-alpha.1 for staged approval',
+    'Merge pull request #42 from dperini/feat',
+    'Revert "feat(cli): add status command"',
+    'feat(codify): unify commit hook rules',
+  ]
+  const invalidSubjects = ['wip commit without type', 'unknown: bad type']
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'nwsapi-commit-msg-'))
+  tempDirs.push(tempDir)
+  const msgFile = path.join(tempDir, 'COMMIT_EDITMSG')
+  const hookScript = path.join(REPO_ROOT, '.githooks/commit-msg')
+
+  for (const subject of validSubjects) {
+    expect(validateCommitMessage(subject)).toBe(true)
+    writeFileSync(msgFile, `${subject}\n`, 'utf8')
+    const res = spawnSync('sh', [hookScript, msgFile], { encoding: 'utf8' })
+    expect(res.status).toBe(0)
+  }
+  for (const subject of invalidSubjects) {
+    expect(validateCommitMessage(subject)).toBe(false)
+    writeFileSync(msgFile, `${subject}\n`, 'utf8')
+    const res = spawnSync('sh', [hookScript, msgFile], { encoding: 'utf8' })
+    expect(res.status).toBe(1)
+  }
+
+  expect(
+    evaluateWriteRules(
+      'AGENTS.md',
+      [],
+      'Phase 2 rollout shipped yesterday.',
+    ).some(v => v.rule === 'timeless-docs'),
+  ).toBe(true)
+
+  const tomlDoc = parseTomlDocument(
+    [
+      '[licenses]',
+      'version = 2',
+      'allow = [',
+      '  "MIT", # inline comment',
+      '  "Apache-2.0",',
+      ']',
+      '',
+    ].join('\n'),
+  )
+  expect(tomlDoc['licenses']?.['version']).toBe(2)
+  expect(tomlDoc['licenses']?.['allow']).toEqual(['MIT', 'Apache-2.0'])
 })

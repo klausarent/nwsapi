@@ -1,4 +1,9 @@
 import type { HookViolation } from './rules.mts'
+import {
+  TIMELESS_HISTORICAL_ARCHIVE_RE,
+  isTimelessDocPath,
+  scanTimelessDocsText,
+} from '../timeless/rules.mts'
 
 export interface ProtectedOutputDirRule {
   dir: string
@@ -6,10 +11,6 @@ export interface ProtectedOutputDirRule {
   recursive?: boolean | undefined
 }
 
-const TIMELESS_DOC_FORBIDDEN_RE =
-  /\b(?:as of today|currently\s+(?:has|supports|uses|passes|fails)|previously\s+(?:had|used|was)|recently\s+(?:added|fixed|updated)|TODO:)/i
-const HISTORICAL_ARCHIVE_RE =
-  /(?:^|\/)(?:journal\.md|changelog\.md|.*\b202\d-\d{2}-\d{2}\b.*|.*-outcome\.md|.*-plan\.md|.*-review.*\.md)$/i
 const SOURCE_INVARIANT_RULES: ReadonlyArray<{
   pattern: RegExp
   message: string
@@ -58,22 +59,20 @@ export function evaluateWriteContentRules(
     return []
   }
   const violations: HookViolation[] = []
-  const isTimelessDoc =
-    normalizedPath === 'AGENTS.md' ||
-    normalizedPath.startsWith('agents/') ||
-    normalizedPath.startsWith('.claude/skills/') ||
-    (normalizedPath.startsWith('docs/repo/') && normalizedPath.endsWith('.md'))
   if (
-    isTimelessDoc &&
-    !HISTORICAL_ARCHIVE_RE.test(normalizedPath) &&
-    TIMELESS_DOC_FORBIDDEN_RE.test(content)
+    isTimelessDocPath(normalizedPath) &&
+    !TIMELESS_HISTORICAL_ARCHIVE_RE.test(normalizedPath)
   ) {
-    violations.push({
-      rule: 'timeless-docs',
-      message: `Temporal phrasing detected in "${normalizedPath}".`,
-      guidance:
-        'Write evergreen present-tense documentation without temporal qualifiers ("as of today", "currently", "recently added").',
-    })
+    const timelessHits = scanTimelessDocsText(normalizedPath, content)
+    if (timelessHits.length > 0) {
+      const first = timelessHits[0]!
+      violations.push({
+        rule: 'timeless-docs',
+        message: `${normalizedPath}:${first.line}: ${first.message}`,
+        guidance:
+          'Write evergreen present-tense documentation without dates, stage/wave labels, or temporal qualifiers.',
+      })
+    }
   }
   const isRepoTs =
     (normalizedPath.startsWith('src/') ||

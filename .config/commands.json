@@ -688,6 +688,17 @@
       "mutates": false
     },
     {
+      "name": "codify:timeless-docs:fix",
+      "category": "lint",
+      "description": "Apply safe mechanical timeless-docs fixes to governance markdown.",
+      "command": "node scripts/run.mts scripts/codify/timeless/check.mts --fix",
+      "entry": "scripts/codify/timeless/check.mts",
+      "keywords": ["codify", "timeless", "docs", "fix"],
+      "intents": ["fix timeless docs", "clean dated docs"],
+      "json": "native",
+      "mutates": true
+    },
+    {
       "name": "codify:upstreams:check",
       "category": "check",
       "description": "Validate structured @law-upstream workaround registry and inline expiry annotations.",
@@ -725,6 +736,17 @@
         "sync agents command table"
       ],
       "mutates": false
+    },
+    {
+      "name": "commands:update",
+      "category": "lint",
+      "description": "Regenerate marked command, playbook, gate, and skill tables in governance markdown.",
+      "command": "node scripts/run.mts scripts/commands/check.mts --update",
+      "entry": "scripts/commands/check.mts",
+      "keywords": ["commands", "update", "agents", "docs"],
+      "intents": ["update commands table", "sync agents markdown tables"],
+      "json": "native",
+      "mutates": true
     },
     {
       "name": "commit:check",

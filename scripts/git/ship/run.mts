@@ -75,7 +75,14 @@ export function readGitShipPlan(
     encoding: 'utf8',
   }).trim()
   const findings: ResultFinding[] = []
-  if (!branch || branch === 'master' || branch === 'main') {
+  if (branch === 'prerelease/3-rs') {
+    findings.push({
+      severity: 'error',
+      code: 'PROTECTED_SHIP_BRANCH',
+      message:
+        'Refusing to ship prerelease/3-rs directly via git:ship. Use pnpm run git:push:3-rs to preserve single-root history.',
+    })
+  } else if (!branch || branch === 'master' || branch === 'main') {
     findings.push({
       severity: 'error',
       code: 'PROTECTED_SHIP_BRANCH',

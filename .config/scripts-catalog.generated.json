@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "generator": "scripts/codify/catalog/update.mts",
-  "commandCount": 209,
+  "commandCount": 211,
   "entrypointCount": 222,
-  "indexedScriptCount": 530,
+  "indexedScriptCount": 532,
   "commands": [
     {
       "name": "agents:check",
@@ -1019,6 +1019,22 @@
       "flagCount": 1
     },
     {
+      "name": "codify:timeless-docs:fix",
+      "category": "lint",
+      "description": "Apply safe mechanical timeless-docs fixes to governance markdown.",
+      "entry": "scripts/codify/timeless/check.mts",
+      "mutates": true,
+      "dryRun": false,
+      "json": "native",
+      "featured": false,
+      "keywords": ["codify", "timeless", "docs", "fix"],
+      "intents": ["fix timeless docs", "clean dated docs"],
+      "replaces": [],
+      "guarded": true,
+      "help": true,
+      "flagCount": 1
+    },
+    {
       "name": "codify:upstreams:check",
       "category": "check",
       "description": "Validate structured @law-upstream workaround registry and inline expiry annotations.",
@@ -1065,6 +1081,22 @@
         "validate commands.json",
         "sync agents command table"
       ],
+      "replaces": [],
+      "guarded": true,
+      "help": true,
+      "flagCount": 1
+    },
+    {
+      "name": "commands:update",
+      "category": "lint",
+      "description": "Regenerate marked command, playbook, gate, and skill tables in governance markdown.",
+      "entry": "scripts/commands/check.mts",
+      "mutates": true,
+      "dryRun": false,
+      "json": "native",
+      "featured": false,
+      "keywords": ["commands", "update", "agents", "docs"],
+      "intents": ["update commands table", "sync agents markdown tables"],
       "replaces": [],
       "guarded": true,
       "help": true,
@@ -3390,7 +3422,7 @@
       "replaces": ["git worktree add"],
       "guarded": true,
       "help": true,
-      "flagCount": 5
+      "flagCount": 6
     },
     {
       "name": "worktree:ensure-deps",
@@ -6491,19 +6523,31 @@
       "file": "scripts/codify/timeless/check.mts",
       "exports": [
         "checkTimelessDocs",
-        "checkTimelessLine",
         "cleanTimelessDocsText",
         "collectTimelessDocFiles",
         "DEFAULT_TIMELESS_DOC_PATTERNS",
-        "main",
-        "scanTimelessDocsText",
-        "stripNonProseTokens",
-        "TIMELESS_HISTORICAL_ARCHIVE_RE"
+        "main"
       ],
       "hasCommandMeta": false,
       "flagCount": 1,
       "guarded": true,
       "help": true
+    },
+    {
+      "file": "scripts/codify/timeless/rules.mts",
+      "exports": [
+        "ALLOW_DIRECTIVE_RE",
+        "checkTimelessLine",
+        "DATE_HEADER_RE",
+        "isTimelessDocPath",
+        "scanTimelessDocsText",
+        "stripNonProseTokens",
+        "TIMELESS_HISTORICAL_ARCHIVE_RE"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
     },
     {
       "file": "scripts/codify/upstreams/check.mts",
@@ -6566,21 +6610,7 @@
       "exports": [
         "BOILERPLATE_DESCRIPTION_RE",
         "checkCommands",
-        "COMMANDS_END_MARKER",
-        "COMMANDS_START_MARKER",
-        "GATES_END_MARKER",
-        "GATES_START_MARKER",
         "main",
-        "PLAYBOOKS_END_MARKER",
-        "PLAYBOOKS_START_MARKER",
-        "renderAgentsCommandTable",
-        "renderAgentsPlaybooksTable",
-        "renderCodifyGatesTable",
-        "renderSkillsTable",
-        "SKILLS_END_MARKER",
-        "SKILLS_START_MARKER",
-        "syncAgentsCommandTable",
-        "syncMarkedDocBlock",
         "validateCommandEntries",
         "validateDryRunContract",
         "validateMiseTasks",
@@ -6591,6 +6621,30 @@
       "flagCount": 1,
       "guarded": true,
       "help": true
+    },
+    {
+      "file": "scripts/commands/render.mts",
+      "exports": [
+        "COMMANDS_END_MARKER",
+        "COMMANDS_START_MARKER",
+        "GATES_END_MARKER",
+        "GATES_START_MARKER",
+        "parseSkillFrontmatter",
+        "PLAYBOOKS_END_MARKER",
+        "PLAYBOOKS_START_MARKER",
+        "renderAgentsCommandTable",
+        "renderAgentsPlaybooksTable",
+        "renderCodifyGatesTable",
+        "renderSkillsTable",
+        "SKILLS_END_MARKER",
+        "SKILLS_START_MARKER",
+        "syncAgentsCommandTable",
+        "syncMarkedDocBlock"
+      ],
+      "hasCommandMeta": false,
+      "flagCount": 0,
+      "guarded": false,
+      "help": false
     },
     {
       "file": "scripts/compile.mts",
@@ -7997,8 +8051,13 @@
       "file": "scripts/lib/toml-lite.mts",
       "exports": [
         "applyTomlField",
+        "arrayBracketBalance",
         "parse",
         "parseMultilineTomlValue",
+        "parseTomlArray",
+        "parseTomlDocument",
+        "parseTomlScalar",
+        "stripInlineTomlComment",
         "stripTomlQuotes"
       ],
       "hasCommandMeta": false,
@@ -9840,10 +9899,13 @@
         "createWorktree",
         "defaultWorktreePath",
         "main",
-        "planWorktreeCreate"
+        "planWorktreeCreate",
+        "readGitTrimmed",
+        "resolveWorktreeLocation",
+        "writeManagedWorktreeMetadata"
       ],
       "hasCommandMeta": false,
-      "flagCount": 5,
+      "flagCount": 6,
       "guarded": true,
       "help": true
     },
